@@ -92,6 +92,8 @@ Com o arquivo `.env` configurado, execute `npm run bot` na raiz do projeto. Mant
 | `/perfil` | Lista os currículos, os termos de área, as cidades e o limite de idade dos anúncios. |
 | `/vagas` | Faz uma nova busca e mostra até cinco vagas por ordem de pontuação, uma por mensagem. |
 
+Ao receber `/vagas`, o bot responde “calma parsa 2 seconds” antes de consultar as fontes. O tempo da busca varia. O bot ignora repetições de `/vagas` por 15 segundos a partir do início do processamento ou até terminar de enviar os resultados, o que durar mais. Para `/ajuda` e `/perfil`, o intervalo mínimo entre pedidos iguais é de 3 segundos. Os intervalos são independentes e ficam na memória do processo.
+
 A consulta manual inclui vagas já enviadas e preserva o histórico dos alertas. Quando uma fonte falha, o bot informa que a busca foi parcial. Mensagens de outros chats são ignoradas.
 
 O bot consulta [getUpdates](https://core.telegram.org/bots/api#getupdates) por long polling. Mantenha uma única instância por token e verifique se não há um webhook ativo. O envio agendado de alertas funciona com o bot local desligado.
@@ -113,7 +115,7 @@ O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a c
 - O Node 26 executa TypeScript diretamente. O compilador verifica os tipos sem gerar JavaScript. O projeto usa apenas recursos nativos em produção.
 - As consultas rodam com `Promise.allSettled`. Se uma fonte falhar, a outra ainda pode gerar alertas. O código de saída 1 sinaliza a falha. Nas consultas, cada tentativa tem limite de 15 segundos, com até duas novas tentativas para erros de rede, HTTP 429 ou 5xx.
 - O histórico usa a chave `fonte:id` e a última data de aparição em UTC. Uma vaga nova só entra após confirmação do Telegram. A gravação usa arquivo temporário e renomeação. Um histórico inválido interrompe a execução para preservar os dados. Registros ausentes por 90 dias expiram.
-- O programa aguarda 1,1 segundo entre mensagens e respeita o tempo indicado pelo Telegram em caso de limite de requisições.
+- Cada processo aguarda pelo menos 1,1 segundo entre respostas consecutivas e respeita o tempo indicado pelo Telegram em caso de limite de requisições.
 
 ## Limitações
 
