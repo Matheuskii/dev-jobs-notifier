@@ -1,0 +1,113 @@
+# dev-jobs-notifier
+
+O mesmo anúncio pode aparecer em várias buscas por vagas de entrada. Este projeto reúne oportunidades do [backend-br/vagas](https://github.com/backend-br/vagas/issues) e do [portal da Gupy](https://portal.gupy.io/), elimina repetições e envia até dez alertas por execução no Telegram. Cada alerta indica por que a vaga recebeu aquela pontuação e qual currículo usar.
+
+## Primeira execução
+
+Na raiz do projeto, com **Node.js 26** e npm, execute uma prévia sem credenciais do Telegram.
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run dry-run
+```
+
+Os testes usam dados locais e respostas simuladas. A prévia consulta as fontes reais, mostra até dez vagas ainda não enviadas e imprime os totais de cada fonte. Ela preserva o histórico e não envia mensagens. A quantidade de vagas varia a cada consulta.
+
+## Como as vagas são escolhidas
+
+| Perfil | Exemplos de termos da área | Currículo sugerido |
+| --- | --- | --- |
+| Backend | Java, Spring, back-end | Backend Java |
+| Suporte | Help desk, suporte técnico, assistente de TI | Suporte de TI |
+| Aprendiz | Aprendiz | Jovem Aprendiz Administração |
+
+Os termos de busca e as habilidades estão em [src/profiles.ts](src/profiles.ts). O programa compara palavras inteiras, sem distinguir acentos ou maiúsculas. Por exemplo, JavaScript não corresponde a Java.
+
+```mermaid
+flowchart TD
+    GH["Issues do GitHub"] --> U["Unificar por fonte e ID"]
+    GP["Vagas da Gupy"] --> U
+    U --> F["Filtrar e pontuar por perfil"]
+    F --> R["Ordenar e selecionar até 10 inéditas"]
+    H[("Histórico")] --> R
+    R --> D{"Simulação?"}
+    D -->|Sim| P["Mostrar prévia"]
+    D -->|Não| T["Enviar uma vaga ao Telegram"]
+    T -->|Envio confirmado| H
+```
+
+- **Prazo e nível.** A vaga precisa ter até 30 dias, prazo ainda válido e nível de entrada no título ou nas etiquetas. Um título como “Júnior/Pleno” passa pelo filtro. “Java Sênior” é descartado mesmo que uma etiqueta indique “Júnior”.
+- **Área.** O termo deve aparecer no título. No GitHub, as etiquetas também contam. O corpo do anúncio pode acrescentar habilidades à pontuação.
+- **Localização.** Para vagas presenciais e híbridas, as cidades aceitas são Osasco, São Paulo, Barueri e Carapicuíba. Se faltar a cidade, essas modalidades são descartadas no GitHub e aceitas na Gupy. Vagas remotas ou de modalidade desconhecida passam pelo filtro geográfico.
+
+### Pontuação
+
+| Critério | Pontos |
+| --- | ---: |
+| Nível de entrada | 30 |
+| Área do perfil | 30 |
+| Habilidades distintas no título ou na descrição | 5 por habilidade, até 30 |
+| Trabalho remoto ou cidade aceita | 10 |
+
+Uma vaga remota de Java Júnior que pede SQL e Git soma **85 pontos**. Java, SQL e Git contam uma vez cada. Se mais de um perfil servir, vence a maior pontuação. Em empate, prevalece a ordem dos perfis na tabela. A nota define a ordem de envio. As vagas além do limite podem entrar na próxima execução se continuarem disponíveis e atenderem aos filtros.
+
+## Configurar o Telegram
+
+1. Abra o [BotFather](https://t.me/BotFather), envie `/newbot` e siga as instruções para escolher o nome e o identificador do bot.
+2. Na raiz do projeto, crie `.env` a partir de [.env.example](.env.example) se ainda não existir. Preencha `TELEGRAM_BOT_TOKEN` com o token fornecido pelo BotFather. Mantenha esse arquivo fora do Git.
+3. Abra uma conversa privada com o novo bot e envie `/start`. Para descobrir o identificador, execute o comando abaixo em Bash. Ele consulta [getUpdates](https://core.telegram.org/bots/api#getupdates) e mostra apenas os IDs das conversas privadas com essa mensagem.
+
+```bash
+node --env-file=.env --input-type=module <<'NODE'
+const token = process.env.TELEGRAM_BOT_TOKEN;
+if (!token) throw new Error("Preencha TELEGRAM_BOT_TOKEN no .env.");
+try {
+  const response = await fetch("https://api.telegram.org/bot" + token + "/getUpdates");
+  const data = await response.json();
+  if (!data.ok) throw new Error();
+  for (const { message } of data.result) {
+    if (message?.chat.type === "private" && message.text === "/start") {
+      console.log(message.chat.id);
+    }
+  }
+} catch {
+  console.error("Não foi possível consultar o Telegram. Confira o token e a conexão.");
+  process.exitCode = 1;
+}
+NODE
+```
+
+4. Salve o ID da sua conversa em `TELEGRAM_CHAT_ID`. Se não aparecer nenhum ID, envie `/start` novamente e confira se outro programa está consumindo as atualizações. O token `GITHUB_TOKEN` é opcional na máquina local.
+5. Para enviar alertas reais e atualizar [data/seen.json](data/seen.json), execute `npm start`. Cada chamada faz uma rodada de busca.
+
+## GitHub Actions
+
+O workflow [CI](.github/workflows/ci.yml) roda em pushes e pull requests. Ele instala as dependências com `npm ci`, verifica os tipos e executa os testes sem credenciais do Telegram.
+
+Para habilitar os alertas no repositório que contém os workflows, configure os [segredos do GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+
+1. Abra **Settings → Secrets and variables → Actions → New repository secret**.
+2. Crie `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` separadamente, com os valores usados no arquivo local. O GitHub fornece `GITHUB_TOKEN` automaticamente.
+3. Verifique se as regras da branch permitem que o workflow grave o histórico. Em **Actions → Notify → Run workflow**, selecione a branch padrão para iniciar uma rodada real.
+
+O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a cada três horas no minuto 17 em UTC. Ele repete as verificações da CI antes do envio. As execuções usam o mesmo grupo de concorrência para preservar a rodada em andamento. Ao final de uma rodada não cancelada, o workflow grava e publica apenas o histórico se ele mudou, inclusive após falha parcial.
+
+## Decisões técnicas
+
+- O Node 26 executa TypeScript diretamente. O compilador verifica os tipos sem gerar JavaScript. O projeto usa apenas recursos nativos em produção.
+- As consultas rodam com `Promise.allSettled`. Se uma fonte falhar, a outra ainda pode gerar alertas. O código de saída 1 sinaliza a falha. Nas consultas, cada tentativa tem limite de 15 segundos, com até duas novas tentativas para erros de rede, HTTP 429 ou 5xx.
+- O histórico usa a chave `fonte:id` e a última data de aparição em UTC. Uma vaga nova só entra após confirmação do Telegram. A gravação usa arquivo temporário e renomeação. Um histórico inválido interrompe a execução para preservar os dados. Registros ausentes por 90 dias expiram.
+- O programa aguarda 1,1 segundo entre mensagens e respeita o tempo indicado pelo Telegram em caso de limite de requisições.
+
+## Limitações
+
+- A Gupy usa um endpoint não documentado, sujeito a mudanças. A busca consulta até duas páginas por termo. O GitHub fornece até 100 issues abertas por rodada.
+- Anúncios com IDs diferentes podem representar a mesma vaga. Os filtros não verificam todos os requisitos, inclusive exclusividade para PcD. Confira o anúncio antes de se candidatar.
+- Cada cópia do repositório usa seu próprio histórico. Rodar envios locais e agendados com históricos diferentes pode repetir alertas.
+- O [agendamento do GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) usa a branch padrão e pode atrasar. Em repositórios públicos, o GitHub desativa os agendamentos após 60 dias sem atividade no repositório.
+
+## Próximos passos
+
+A próxima etapa é implementar um bot local com leitura contínua de atualizações do Telegram. Os comandos planejados são `/ajuda`, `/vagas` e `/perfil`, restritos ao chat configurado.
