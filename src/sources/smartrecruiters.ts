@@ -43,10 +43,11 @@ export async function fetchSmartRecruiters(now: Date) {
     const place = item.location;
     const description = Object.values(item.jobAd.sections)
       .map(section => plainText(section.text ?? "")).join("\n");
+    const commute = /fácil acesso ao endereço|trabalho presencial|atuação presencial/i.test(description);
     const job: Job = {
       source: "smartrecruiters", id: item.id, title: item.name, company: item.company.name,
       city: cityOf(place.city), url: item.postingUrl, labels: [], description,
-      workMode: place.hybrid ? "hybrid" : place.remote ? "remote" : "onsite",
+      workMode: place.hybrid ? "hybrid" : place.remote ? (commute ? "unknown" : "remote") : "onsite",
       publishedAt: item.releasedDate, deadline: item.unpublishOn || null
     };
     return [job];

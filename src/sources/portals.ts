@@ -82,23 +82,35 @@ export async function fetchPortal(source: Portal) {
   const urls = source === "vagas"
     ? searches.map(term => "https://www.vagas.com.br/vagas-de-" + term)
     : employers[source].map(company => "https://" + company + ".pandape." + source + ".com.br");
-  const listings = new Map<string, Listing>();
-  const pages = await collect(urls, async url => {
-    const html = await getText(url);
-    const links = findListings(html, source, new URL(url).origin);
-    for (const link of links.slice(0, 4)) listings.set(link.id, link);
-    return [];
-  });
+  const listings = new Set<string>();
+  // As empresas têm domínios próprios. Cada domínio recebe uma consulta de cada vez.
+  const workers = source === "vagas" ? 1 : 3;
+  const groups = Array.from({ length: workers }, () => new Map<string, Listing>());
+  const pages = await Promise.all(groups.map((group, index) => collect(
+    urls.filter((_, i) => i % workers === index), async url => {
+      const html = await getText(url);
+      const links = findListings(html, source, new URL(url).origin);
+      for (const link of links.slice(0, 4)) {
+        if (listings.has(link.id)) continue;
+        listings.add(link.id);
+        group.set(link.id, link);
+      }
+      return [];
+    }
+  )));
   let undated = 0;
-  const result = await collect(Array.from(listings.values()), async listing => {
+  async function read(listing: Listing) {
     const job = readPosting(await getText(listing.url), source, listing);
     if (!job) {
       undated++;
       return [];
     }
     return [job];
-  });
+  }
+  const results = await Promise.all(groups.map(group => collect([...group.values()], read)));
   if (undated) console.log(source + ": " + undated + " anúncio(s) ignorado(s) sem data verificável.");
-  result.failures += pages.failures;
-  return result;
+  return {
+    jobs: results.flatMap(result => result.jobs),
+    failures: [...pages, ...results].reduce((sum, result) => sum + result.failures, 0)
+  };
 }

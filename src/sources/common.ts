@@ -34,9 +34,14 @@ export async function collect<T>(
   return result;
 }
 
+export const entryTerms = [
+  "jr", "junior", "trainee", "estagio", "estagiario", "estagiaria", "aprendiz",
+  "assistente", "auxiliar", "n1", "nivel 1"
+];
+
 export function candidate(title: string): boolean {
   return profiles.some(profile => profile.terms.some(term => hasTerm(title, term))) &&
-    ["jr", "junior", "trainee", "estagio", "estagiario", "aprendiz"].some(term => hasTerm(title, term));
+    entryTerms.some(term => hasTerm(title, term));
 }
 
 export function decode(text: string): string {

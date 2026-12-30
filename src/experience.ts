@@ -22,15 +22,24 @@ export function requiresExperience(text: string): boolean {
       optionalSection = false;
     }
 
+    if (/\b(?:sera um diferencial|serao diferenciais|desejavel|diferencial)$/.test(s) && !s.includes("experiencia")) {
+      optionalSection = true;
+      continue;
+    }
+    if (duration.test(s) && /\b(?:atuando|de atuacao|trabalhando|na funcao|na area|working with)\b/.test(s) &&
+        !optionalSection && !optional.test(s) && !exempt.test(s)) return true;
     if (!/\b(experiencia|vivencia|experience)\b/.test(s)) continue;
     if (exempt.test(s) || optional.test(s)) continue;
+    if (/\b(?:transformar|converter).{0,95}\bem experiencia profissional\b/.test(s)) continue;
+    if (/\b(?:experiencia|vivencia) ou conhecimento\b/.test(s)) continue;
     if (optionalSection && !required.test(s)) continue;
     if (/\b(?:periodo|contrato) de experiencia\b|\bexperiencia (?:do|dos|da|das) (?:cliente|usuario|aluno|pessoa|consumidor)/.test(s)) continue;
     if (/\b(?:ganhar|adquirir|desenvolver|conquistar|primeira) experiencia\b/.test(s)) continue;
 
+    if (/\b(?:experiencia|vivencia) (?:na|no) (?:administracao|suporte|atendimento|manutencao|desenvolvimento)\b/.test(s)) return true;
     if (required.test(s) || duration.test(s)) return true;
     if (/\b(?:com|ter|possuir) (?:experiencia|vivencia)\b/.test(s)) return true;
-    if (/\b(?:experiencia|vivencia) (?:profissional|anterior|previa|pratica|na area|na funcao|no cargo|com |em |como )/.test(s)) return true;
+    if (/\b(?:experiencia|vivencia) (?:profissional|anterior|previa|pratica|na area|na funcao|no cargo|na operacao|com |em |como )/.test(s)) return true;
     if (/\b(?:previous|professional|prior|work) experience\b|\bexperience (with|in)\b/.test(s)) return true;
   }
   return false;

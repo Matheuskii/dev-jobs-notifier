@@ -74,3 +74,14 @@ test("handles missing workplace data and separates city from state", () => {
   assert.equal(cityOf("Localização não informada"), null);
   assert.equal(cityOf("Campinas, São Paulo"), "Campinas");
 });
+
+test("preserves earlier Gupy results if a later query fails", async t => {
+  const { fetchGupyBatch } = await import("../src/sources/gupy.ts");
+  t.mock.method(globalThis, "fetch", async (url: string) => url.includes("jobName=bad")
+    ? Response.json({ unexpected: true })
+    : Response.json({ data: [{ id: 3, name: "Java Jr", jobUrl: "https://example.org/3",
+      publishedDate: "2026-12-30" }], pagination: { total: 1, limit: 100, offset: 0 } }));
+  const result = await fetchGupyBatch(["java", "bad"]);
+  assert.equal(result.failures, 1);
+  assert.equal(result.jobs[0].id, "3");
+});

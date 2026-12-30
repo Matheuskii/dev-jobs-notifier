@@ -220,3 +220,21 @@ test("keeps first jobs and optional experience", () => {
     "Melhorar a experiência do cliente."
   ]) assert.ok(match({ description }), description);
 });
+
+test("keeps daytime support and administrative roles and rejects incompatible listings", () => {
+  for (const title of ["Aprendiz de Reposição", "Jovem Aprendiz – Eventos", "Java Jr Freelancer",
+    "Banco de talentos | Estágio Java", "Assistente de suporte TI - Pessoa com Deficiência",
+    "Assistente de TI Sênior", "Jovem Aprendiz Operacional"]) {
+    assert.equal(match({ title }), null, title);
+  }
+  for (const description of ["Horário das 14h às 23h", "Turno noturno", "Escala das 08:00hs as 20:00hs",
+    "Ensino superior completo em TI", "Mínimo de 2 anos atuando no suporte"]) {
+    assert.equal(match({ description }), null, description);
+  }
+  assert.ok(match({ title: "Auxiliar de TI", description: "Será um diferencialExperiência anterior em suporte" }));
+  assert.ok(match({ title: "Jovem aprendiz de escritório" }));
+  assert.ok(match({ title: "Analista de suporte N1", description: "Das 8h às 17h ou 15h às 23h" }));
+  assert.ok(match({ title: "Estágio de Desenvolvimento de Sistemas", description: "Conhecimento básico em ASP.NET" }));
+  assert.equal(match({ deadline: "invalid" }), null);
+  assert.equal(match({ publishedAt: "2027-01-01T00:00:00Z" }), null);
+});

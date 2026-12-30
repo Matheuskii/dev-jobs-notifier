@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Batch } from "./common.ts";
 import type { Job } from "../types.ts";
 import { profiles } from "../profiles.ts";
 import { getJson } from "../lib/http.ts";
@@ -38,31 +39,43 @@ function toJob(item: Listing): Job {
     city: item.city?.trim() || null,
     workMode: workMode(item.workplaceType),
     labels: [],
-    description: item.description,
+    description: item.description ?? "",
     publishedAt: item.publishedDate,
     deadline: item.applicationDeadline || null
   };
 }
 
-export async function fetchGupyJobs(queries = profiles.flatMap(profile => profile.queries)): Promise<Job[]> {
-  const jobs: Job[] = [];
+export async function fetchGupyBatch(queries = profiles.flatMap(profile => profile.queries)): Promise<Batch> {
+  const batch: Batch = { jobs: [], failures: 0 };
   let firstRequest = true;
+  let consecutiveFailures = 0;
 
   for (const query of queries) {
     let offset = 0;
-    for (let page = 0; page < 2; page++) {
-      if (!firstRequest) await sleep(500);
-      firstRequest = false;
-
-      const params = new URLSearchParams({ jobName: query, limit: "100", offset: String(offset) });
-      const result = await getJson(endpoint + "?" + params) as Page;
-      if (!Array.isArray(result?.data)) throw new Error("Gupy: data deve ser uma lista.");
-
-      jobs.push(...result.data.map(toJob));
-      const { total, limit, offset: current } = result.pagination;
-      offset = current + limit;
-      if (offset >= total) break;
+    try {
+      for (let page = 0; page < 2; page++) {
+        if (!firstRequest) await sleep(500);
+        firstRequest = false;
+        const params = new URLSearchParams({ jobName: query, limit: "100", offset: String(offset) });
+        const result = await getJson(endpoint + "?" + params) as Page;
+        if (!Array.isArray(result?.data) || !result.pagination) throw new Error("Página inválida.");
+        const { total, limit, offset: current } = result.pagination;
+        if (![total, limit, current].every(Number.isFinite)) throw new Error("Paginação inválida.");
+        batch.jobs.push(...result.data.map(toJob));
+        consecutiveFailures = 0;
+        offset = current + limit;
+        if (offset >= total) break;
+      }
+    } catch {
+      batch.failures++;
+      if (++consecutiveFailures >= 3) break;
     }
   }
-  return jobs;
+  return batch;
+}
+
+export async function fetchGupyJobs(queries?: string[]): Promise<Job[]> {
+  const batch = await fetchGupyBatch(queries);
+  if (batch.failures) throw new Error("Gupy: consulta incompleta ou resposta inválida.");
+  return batch.jobs;
 }
