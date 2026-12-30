@@ -13,7 +13,13 @@ import { escapeHtml, formatMessage, sendMessage } from "./telegram.ts";
 type Config = ReturnType<typeof loadConfig>;
 
 export interface Update {
-  callback_query?: { id: string; data?: string; from: { id: number }; message?: { chat: { id: number } } };
+  callback_query?: {
+    id: string; data?: string; from: { id: number };
+    message?: {
+      chat: { id: number };
+      reply_markup?: { inline_keyboard: { callback_data?: string }[][] };
+    };
+  };
   update_id: number;
   message?: { chat: { id: number }; date: number; text?: string };
 }
@@ -103,85 +109,156 @@ function information(command: string): string {
 }
 
 const cacheTime = 5 * 60_000;
+const idleTime = 5 * 60_000;
 type Search = () => Promise<{ matches: Match[]; failed: boolean }>;
+type Callback = NonNullable<Update["callback_query"]>;
+type Page = { items: Match[]; fetched: number; cursor: number; button: string; partial: boolean };
+
+const jobId = (match: Match) => signalFor(match).split(":")[0];
+
+// A posição e a última vaga permitem retomar a consulta mesmo depois de reiniciar.
+function continuation(callback: Callback) {
+  const data = callback.data ?? "";
+  const match = /^more:(\d{1,6}):([a-f0-9]{14}):[a-f0-9]{12}$/.exec(data);
+  if (match) return { cursor: Number(match[1]), anchor: match[2] };
+  if (!/^more:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(data)) return;
+  // Os botões antigos trazem o identificador da vaga apenas na linha de votos.
+  const buttons = callback.message?.reply_markup?.inline_keyboard?.flat();
+  const vote = buttons?.find(b => b.callback_data?.startsWith("vote:u:"));
+  return { cursor: 5, anchor: vote?.callback_data?.split(":")[2] };
+}
+
+async function answer(token: string, callback: Callback, text: string) {
+  try {
+    const response = await fetch("https://api.telegram.org/bot" + token + "/answerCallbackQuery", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query_id: callback.id, text }),
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!response.ok || !(await response.json()).ok) console.warn("Toque não confirmado. HTTP " + response.status);
+  } catch {
+    console.warn("Falha ao confirmar o toque no botão.");
+  }
+}
 
 export function createHandler(config: Config, search: Search = () => searchJobs(config.githubToken, new Date(), 25_000)) {
   const preferences = loadPreferences();
   let nextSend = 0;
   let pending = Promise.resolve();
-  let page: { items: Match[]; expires: number; cursor: number; button: string; partial: boolean } | undefined;
+  let page: Page | undefined;
   const nextCommand = new Map<string, number>();
   const handled = new Set<number>();
+  const used = new Set<string>();
+  let timer: NodeJS.Timeout | undefined;
+  let activity = 0;
+  let helpDue = false;
 
-  async function send(text: string, buttons?: Buttons) {
+  async function send(text: string, buttons?: Buttons, silent = false) {
     const wait = nextSend - Date.now();
     if (wait > 0) await sleep(wait);
-    await sendMessage(config.botToken, config.chatId, text, buttons);
+    await sendMessage(config.botToken, config.chatId, text, buttons, silent);
     nextSend = Date.now() + 1100;
   }
 
-  async function sendPage() {
-    if (!page) return;
-    const { selected: batch, cursor } = await selectOpen(page.items, page.cursor, 5, new Date());
+  function scheduleHelp(turn: number) {
+    if (!helpDue || turn !== activity) return;
+    timer = setTimeout(() => {
+      if (turn !== activity) return;
+      helpDue = false;
+      pending = pending.then(() => send(information("/ajuda"), undefined, true))
+        .catch(() => console.error("Falha ao enviar ajuda após inatividade."));
+    }, idleTime);
+    timer.unref();
+  }
+
+  async function refresh(): Promise<Page> {
+    const { matches, failed } = await search();
+    return { items: rank(matches, await preferences), cursor: 0, button: "", partial: failed, fetched: Date.now() };
+  }
+
+  async function sendPage(current: Page, moreRequested = false) {
+    const { selected: batch, cursor } = await selectOpen(current.items, current.cursor, 5, new Date());
     if (!batch.length) {
-      await send(page.partial
-        ? "Busca incompleta. Tente novamente mais tarde."
+      if (current.partial) {
+        current.fetched = 0;
+        await send(moreRequested
+          ? "Busca incompleta. Toque em Ver mais vagas para tentar de novo."
+          : "Busca incompleta. Tente novamente mais tarde.");
+        return false;
+      }
+      await send(moreRequested ? "Você chegou ao fim das vagas disponíveis. Use /vagas para atualizar."
         : "Nenhuma vaga corresponde aos perfis agora.");
-      return;
+      return true;
     }
     for (const [index, match] of batch.entries()) {
       const last = index === batch.length - 1;
-      const more = last && cursor < page.items.length ? "more:" + randomUUID() : undefined;
-      const warning = page.partial && index === 0 ? "Busca parcial. Algumas fontes falharam.\n\n" : "";
+      const more = last && cursor < current.items.length
+        ? "more:" + cursor + ":" + jobId(match) + ":" + randomUUID().slice(-12) : undefined;
+      const warning = current.partial && index === 0 ? "Busca parcial. Algumas fontes falharam.\n\n" : "";
       await send(warning + formatMessage(match), { url: match.job.url, more, signal: signalFor(match) });
-      if (last) page.cursor = cursor;
-      page.button = more ?? "";
+      current.cursor = current.items.findIndex(item => item.job.source === match.job.source && item.job.id === match.job.id) + 1;
+      if (last) {
+        current.cursor = cursor;
+        current.button = more ?? "";
+      }
+    }
+    return true;
+  }
+
+  async function resume(callback: Callback) {
+    const position = continuation(callback);
+    const data = callback.data!;
+    if (!position || used.has(data)) return;
+    let current = page;
+    const same = current?.button === data;
+    if (!current || Date.now() - current.fetched >= cacheTime) {
+      await send("Atualizando as vagas para continuar de onde você parou…");
+      current = await refresh();
+      if (same && page) {
+        const seen = new Set(page.items.slice(0, page.cursor).map(jobId));
+        const previous = current.items.filter(item => seen.has(jobId(item)));
+        current.items = [...previous, ...current.items.filter(item => !seen.has(jobId(item)))];
+        current.cursor = previous.length;
+      }
+    }
+    if (!same) {
+      const index = current.items.findIndex(item => jobId(item) === position.anchor);
+      current = { ...current, cursor: index < 0 ? position.cursor : index + 1 };
+    }
+    current.button = data;
+    page = current;
+    if (await sendPage(current, true)) {
+      used.add(data);
+      if (used.size > 256) used.delete(used.values().next().value!);
     }
   }
 
   async function processUpdate(update: Update) {
     const callback = update.callback_query;
     if (callback) {
-      const votes = await preferences;
-      const voted = recordVote(votes, callback.data ?? "");
-      const valid = page && page.expires > Date.now() && page.button && callback.data === page.button;
-      try {
-        await fetch("https://api.telegram.org/bot" + config.botToken + "/answerCallbackQuery", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callback_query_id: callback.id,
-            text: voted ? "Preferência registrada para a próxima busca." : valid ? "Carregando vagas…" : "Página indisponível. Use /vagas." }),
-          signal: AbortSignal.timeout(4000)
-        });
-      } catch {
-        console.error("Falha ao confirmar o toque no botão.");
-      }
-      if (voted) { await savePreferences(votes); return; }
-      if (valid && page) {
-        page.button = "";
-        await sendPage();
+      if (callback.data?.startsWith("vote:")) {
+        const votes = await preferences;
+        if (recordVote(votes, callback.data)) await savePreferences(votes);
+      } else {
+        helpDue = true;
+        await resume(callback);
       }
       return;
     }
-
     const message = update.message!;
     const command = message.text!.trim();
     if (message.date * 1000 < (nextCommand.get(command) ?? 0)) return;
     const started = Date.now();
+    helpDue = command !== "/ajuda";
     try {
       if (command !== "/vagas") return await send(information(command));
-      if (!page || page.expires <= started) {
+      if (!page || started - page.fetched >= (page.partial ? 30_000 : cacheTime)) {
         await send("calma parsa 2 seconds");
-        const { matches, failed } = await search();
-        page = {
-          items: matches, cursor: 0, button: "", partial: failed,
-          expires: Date.now() + (failed ? 30_000 : cacheTime)
-        };
+        page = await refresh();
       } else {
-        page.cursor = 0;
-        page.button = "";
+        page = { ...page, items: rank(page.items, await preferences), cursor: 0, button: "" };
       }
-      page.items = rank(page.items, await preferences);
-      await sendPage();
+      await sendPage(page);
     } finally {
       const cooldown = command === "/vagas" ? 15_000 : 3000;
       nextCommand.set(command, Math.max(started + cooldown, Date.now()));
@@ -197,15 +274,28 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
       if (String(callback.from?.id) !== config.chatId ||
           String(callback.message?.chat?.id) !== config.chatId ||
           typeof callback.data !== "string" || !/^(more:|vote:)/.test(callback.data)) return Promise.resolve();
+      const vote = callback.data.startsWith("vote:");
+      const repeated = used.has(callback.data);
+      const valid = vote || continuation(callback);
+      // O Telegram aguarda a confirmação mesmo se uma busca anterior ainda estiver em andamento.
+      void answer(config.botToken, callback, !valid ? "Use /vagas para atualizar." :
+        vote ? "Voto recebido." : repeated ? "Você já abriu esta página." : "Carregando vagas…");
+      if (!valid || repeated) return Promise.resolve();
     } else if (String(message?.chat?.id) !== config.chatId || !Number.isFinite(message?.date) ||
         typeof message?.text !== "string" || !["/ajuda", "/perfil", "/vagas"].includes(message.text.trim())) {
       return Promise.resolve();
     }
     handled.add(update.update_id);
     if (handled.size > 512) handled.delete(handled.values().next().value!);
-    pending = pending.then(() => processUpdate(update)).catch(() => {
+    clearTimeout(timer);
+    const turn = ++activity;
+    pending = pending.then(() => processUpdate(update)).catch(async () => {
       console.error("Não foi possível responder ao comando. O bot continuará em execução.");
-    });
+      if (callback?.data?.startsWith("more:")) {
+        await send("Não consegui carregar a próxima página. Toque em Ver mais vagas para tentar de novo.")
+          .catch(() => console.error("Falha ao avisar sobre a página."));
+      }
+    }).finally(() => scheduleHelp(turn));
     return pending;
   };
 }

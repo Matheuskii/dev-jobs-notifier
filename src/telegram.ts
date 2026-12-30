@@ -101,7 +101,7 @@ interface TelegramResponse {
   parameters?: { retry_after?: number };
 }
 
-export async function sendMessage(token: string, chatId: string, text: string, buttons: Buttons = {}): Promise<void> {
+export async function sendMessage(token: string, chatId: string, text: string, buttons: Buttons = {}, silent = false): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     let response: Response;
     let result: TelegramResponse;
@@ -111,6 +111,7 @@ export async function sendMessage(token: string, chatId: string, text: string, b
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           chat_id: chatId, text, parse_mode: "HTML", reply_markup: keyboard(buttons),
+          disable_notification: silent || undefined,
           link_preview_options: { is_disabled: true }
         }),
         signal: AbortSignal.timeout(15_000)

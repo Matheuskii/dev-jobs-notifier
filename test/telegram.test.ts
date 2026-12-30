@@ -174,3 +174,119 @@ test("shares the search cache and rejects repeated or unauthorized callbacks", a
   await handle({ update_id: 6, message: { ...request.message, date: clock / 1000 } });
   assert.equal(searches, 2);
 });
+
+function conversation(t: import("node:test").TestContext) {
+  const chat = { id: 42 };
+  const config = { botToken: "fake", chatId: "42", githubToken: undefined, dryRun: false };
+  let clock = Date.now();
+  let sequence = 0;
+  let searches = 0;
+  let rejectAck = false;
+  const sent: {
+    text: string; disable_notification?: boolean;
+    reply_markup?: { inline_keyboard: { callback_data?: string }[][] }
+  }[] = [];
+  const answers: string[] = [];
+  t.mock.method(Date, "now", () => clock += 1500);
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    const payload = JSON.parse(String(options.body));
+    if (url.endsWith("/sendMessage")) sent.push(payload);
+    else if (url.endsWith("/answerCallbackQuery")) {
+      answers.push(payload.text);
+      if (rejectAck) throw new Error("timeout");
+    } else throw new Error("Unexpected network request");
+    return Response.json({ ok: true });
+  });
+  const jobs = Array.from({ length: 13 }, (_, i) => ({
+    ...match, job: { ...match.job, id: String(i), title: "Java Jr " + i, verified: true,
+      url: "https://empresa.gupy.io/jobs/" + i }
+  }));
+  const start = () => createHandler(config, async () => {
+    searches++;
+    return { matches: jobs.slice(), failed: true };
+  });
+  let handle = start();
+  return {
+    sent, answers, jobs, searches: () => searches,
+    restart() { handle = start(); },
+    offlineAck() { rejectAck = true; },
+    advance(ms: number) { clock += ms; },
+    command(text: string, id = 42) {
+      return handle({ update_id: ++sequence, message: { chat: { id }, text, date: clock / 1000 } });
+    },
+    lastButton() {
+      const button = sent.at(-1)?.reply_markup?.inline_keyboard.flat().find(b => b.callback_data?.startsWith("more:"));
+      assert.ok(button?.callback_data);
+      assert.ok(Buffer.byteLength(button.callback_data) <= 64);
+      return button.callback_data;
+    },
+    tap(data: string) {
+      return handle({ update_id: ++sequence, callback_query: {
+        id: String(sequence), data, from: chat, message: { chat, reply_markup: sent.at(-1)?.reply_markup }
+      } });
+    },
+    titles() { return sent.flatMap(s => s.text.match(/Java Jr \d+/g) ?? []); }
+  };
+}
+
+test("partial results remain pageable after a minute despite a failed acknowledgement and double tap", async t => {
+  const bot = conversation(t);
+  await bot.command("/vagas");
+  const button = bot.lastButton();
+  bot.advance(60000);
+  bot.offlineAck();
+  await Promise.all([bot.tap(button), bot.tap(button)]);
+  assert.equal(bot.searches(), 1);
+  assert.deepEqual(bot.titles(), bot.jobs.slice(0, 10).map(j => j.job.title));
+});
+
+test("an expired page refreshes without repeating earlier results, including after a restart", async t => {
+  const bot = conversation(t);
+  await bot.command("/vagas");
+  bot.advance(360000);
+  await bot.tap(bot.lastButton());
+  assert.equal(bot.searches(), 2);
+  const button = bot.lastButton();
+  bot.restart();
+  bot.jobs.shift();
+  await bot.tap(button);
+  assert.equal(bot.searches(), 3);
+  assert.deepEqual(bot.titles(), Array.from({ length: 13 }, (_, i) => "Java Jr " + i));
+});
+
+test("a legacy button can resume from the vote on the original message", async t => {
+  const bot = conversation(t);
+  await bot.command("/vagas");
+  bot.restart();
+  bot.jobs.shift();
+  await bot.tap("more:01234567-89ab-cdef-0123-456789abcdef");
+  assert.equal(bot.titles()[5], "Java Jr 5");
+});
+
+test("idle help is silent, runs once and resets on the next interaction", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const bot = conversation(t);
+  const advance = async (ms: number) => {
+    bot.advance(ms);
+    t.mock.timers.tick(ms);
+    await new Promise<void>(done => setImmediate(done));
+  };
+  await bot.command("/vagas");
+  await advance(240000);
+  await bot.tap(bot.lastButton());
+  await advance(299999);
+  assert.equal(bot.sent.length, 11);
+  await bot.command("/perfil", 99);
+  await advance(1);
+  const help = bot.sent.at(-1);
+  assert.match(help!.text, /Comandos disponíveis/);
+  assert.equal(help!.disable_notification, true);
+  await advance(600000);
+  assert.equal(bot.sent.length, 12);
+  await bot.command("/perfil");
+  await bot.command("/ajuda");
+  assert.equal(bot.sent.at(-1)!.text, help!.text);
+  assert.equal(bot.sent.at(-1)!.disable_notification, undefined);
+  await advance(600000);
+  assert.equal(bot.sent.length, 14);
+});
