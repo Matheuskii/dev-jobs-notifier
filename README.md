@@ -13,9 +13,19 @@ O bot reúne vagas de entrada de nove fontes e envia até dez alertas por rodada
 | SmartRecruiters | Até 100 anúncios brasileiros por empresa em cinco páginas de carreira |
 | Greenhouse, Lever e Ashby | Respectivamente 6, 4 e 4 páginas de carreira com vagas no Brasil |
 
-Ao todo, o bot consulta 37 páginas de empresas, incluindo as do Pandapé. A seleção está em [portals.ts](src/sources/portals.ts), [smartrecruiters.ts](src/sources/smartrecruiters.ts) e [companies.ts](src/sources/companies.ts). Para limitar o tráfego, o bot abre até quatro anúncios com título compatível por página de resultados do Vagas.com ou do Pandapé. Anúncios sem data de publicação verificável ficam de fora.
+Ao todo, o bot consulta 48 páginas de empresas, incluindo as do Pandapé e 11 páginas diretas na Gupy. A seleção está em [discovery.ts](src/sources/discovery.ts), [portals.ts](src/sources/portals.ts), [smartrecruiters.ts](src/sources/smartrecruiters.ts) e [companies.ts](src/sources/companies.ts). Para limitar o tráfego, o bot abre até quatro anúncios com título compatível por página de resultados do Vagas.com ou do Pandapé. Anúncios sem data de publicação verificável ficam de fora.
 
-O comando `/ajuda` dá acesso aos portais InfoJobs e Catho e a buscas prontas no Google. Esses links abrem no navegador e não aplicam os filtros do bot. A coleta automática cobre somente as páginas selecionadas desses dois portais. O projeto dispensa API de IA e serviços pagos.
+O comando `/ajuda` dá acesso aos portais InfoJobs e Catho e a buscas prontas no Google. Esses links abrem no navegador e não aplicam os filtros do bot. A coleta automática cobre somente as páginas selecionadas desses dois portais. A busca complementar usa o [Tavily](https://www.tavily.com/) sem chave, com uma consulta a cada três horas por processo, sujeita a limites. O bot alterna termos de vagas e manchetes públicas. Só aceita endereços de anúncios da Gupy e consulta a publicação original. Se o serviço falhar, os portais continuam funcionando.
+
+### Como o bot usa notícias e votos
+
+Um classificador local Naive Bayes ordena manchetes do Google Notícias dos últimos dez dias. Uma notícia pode orientar a busca e aparecer como contexto quando a empresa e a função correspondem a um anúncio público. O bot verifica também a cidade quando reconhece uma das cidades do perfil na manchete. Uma notícia isolada nunca vira vaga. Nenhum currículo, voto ou dado do Telegram participa das consultas externas.
+
+Antes do envio, o bot descarta links com prazo vencido, HTTP 404 ou 410 e anúncios reconhecidos como encerrados. Quando não consegue confirmar a abertura de uma vaga dos portais, avisa na mensagem. Os motivos da recomendação e os pontos de atenção vêm de regras locais aplicadas ao anúncio.
+
+Os botões 👍 e 👎 ajustam a ordem da próxima consulta `/vagas` usando os cinco votos mais semelhantes por perfil, cidade, modalidade, empresa e habilidades. Tocar de novo na mesma vaga substitui o voto. As exclusões do perfil continuam valendo. Os alertas do GitHub Actions usam apenas a pontuação geral, pois a rede privada da Render fica fora do alcance do workflow.
+
+Para guardar até 200 votos, defina `FEEDBACK_HOST` com o nome interno de um Key Value na mesma região da Render, porta 6379, sem expor o serviço à internet. Os códigos de preferência expiram após 90 dias sem votos. Reiniciar o próprio Key Value gratuito pode apagar os votos. Sem conexão, as preferências ficam na memória do bot.
 
 ## Primeira execução
 
@@ -71,7 +81,7 @@ flowchart TD
 | Habilidades distintas no título ou na descrição | 5 por habilidade, até 30 |
 | Trabalho remoto ou cidade aceita | 10 |
 
-Uma vaga remota de Java Júnior que pede SQL e Git soma **85 pontos**. Java, SQL e Git contam uma vez cada. Se mais de um perfil servir, vence a maior pontuação. Em empate, prevalece a ordem dos perfis na tabela. A nota define a ordem de envio e anúncios mais recentes desempatam. Os pontos refletem os termos identificados, sem estimar a chance de contratação. As vagas além do limite podem entrar na próxima execução se continuarem disponíveis e atenderem aos filtros.
+Uma vaga remota de Java Júnior que pede SQL e Git soma **85 pontos** antes dos ajustes de prioridade, incluindo quatro pontos extras pelo trabalho remoto. Java, SQL e Git contam uma vez cada. Se mais de um perfil servir, vence a maior pontuação. Em empate, prevalece a ordem dos perfis na tabela. A nota define a ordem de envio e anúncios mais recentes desempatam. Os pontos refletem os termos identificados, sem estimar a chance de contratação. As vagas além do limite podem entrar na próxima execução se continuarem disponíveis e atenderem aos filtros.
 
 ## Configurar o Telegram
 
@@ -147,7 +157,7 @@ Para habilitar os alertas no repositório que contém os workflows, configure os
 2. Crie `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` separadamente, com os valores usados no arquivo local. O GitHub fornece `GITHUB_TOKEN` automaticamente.
 3. Verifique se as regras da branch permitem que o workflow grave o histórico. Em **Actions → Notify → Run workflow**, selecione a branch padrão para iniciar uma rodada real.
 
-O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a cada três horas no minuto 17 em UTC. Ele repete as verificações da CI antes do envio. As execuções usam o mesmo grupo de concorrência para preservar a rodada em andamento. Ao final de uma rodada não cancelada, o workflow grava e publica apenas o histórico se ele mudou, inclusive após falha parcial.
+O workflow [Notify](.github/workflows/notify.yml) roda a cada três horas no minuto 17. Às 12h17 UTC (9h17 em Brasília), a rodada envia uma mensagem com até três vagas novas ou informa que não encontrou novidades. As outras sete rodadas e os disparos manuais usam alertas individuais. Para simular o resumo sem enviar mensagens, execute `DAILY_DIGEST=true npm run dry-run`. Ele repete as verificações da CI antes do envio. As execuções usam o mesmo grupo de concorrência para preservar a rodada em andamento. Ao final de uma rodada não cancelada, o workflow grava e publica apenas o histórico se ele mudou, inclusive após falha parcial.
 
 ## Decisões técnicas
 

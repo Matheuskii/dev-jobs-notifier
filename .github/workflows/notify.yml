@@ -2,7 +2,8 @@ name: Notify
 
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "17 0,3,6,9,15,18,21 * * *"
+    - cron: "17 12 * * *"
   workflow_dispatch:
 
 permissions:
@@ -28,6 +29,7 @@ jobs:
       - name: Send job alerts
         run: npm start
         env:
+          DAILY_DIGEST: ${{ github.event.schedule == '17 12 * * *' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
