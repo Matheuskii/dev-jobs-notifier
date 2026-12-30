@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const retryDelays = [1000, 3000];
 
-export async function getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+export async function getText(url: string, headers: Record<string, string> = {}): Promise<string> {
   for (let attempt = 0; ; attempt++) {
     if (attempt > 0) await sleep(retryDelays[attempt - 1]);
 
@@ -16,11 +16,15 @@ export async function getJson(url: string, headers: Record<string, string> = {})
       throw new Error("Erro de rede ou tempo limite excedido após 3 tentativas.");
     }
 
-    if (response.ok) return JSON.parse(body);
+    if (response.ok) return body;
 
     const retryable = response.status === 429 || response.status >= 500;
     if (!retryable || attempt === retryDelays.length) {
       throw new Error(`Falha HTTP ${response.status}`);
     }
   }
+}
+
+export async function getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+  return JSON.parse(await getText(url, headers));
 }

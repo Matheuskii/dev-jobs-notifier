@@ -5,28 +5,50 @@ import { fetchGithubJobs } from "./sources/github.ts";
 import { fetchGupyJobs } from "./sources/gupy.ts";
 import { dayOf, jobKey, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "./storage.ts";
 import { formatMessage, sendMessage } from "./telegram.ts";
-import type { Job, Match } from "./types.ts";
+import { sources, type Job, type Match, type Source } from "./types.ts";
+import { fetchAshby, fetchGreenhouse, fetchLever } from "./sources/companies.ts";
+import { fetchSmartRecruiters } from "./sources/smartrecruiters.ts";
+import { fetchPortal } from "./sources/portals.ts";
+import type { Batch } from "./sources/common.ts";
 
-const sources = ["github", "gupy"] as const;
+interface Counts {
+  fetched: number;
+  approved: number;
+  sent: number;
+}
 
 export async function searchJobs(githubToken?: string, now = new Date()) {
-  const results = await Promise.allSettled([fetchGithubJobs(githubToken), fetchGupyJobs()]);
-  const counts = {
-    github: { fetched: 0, approved: 0, sent: 0 },
-    gupy: { fetched: 0, approved: 0, sent: 0 }
+  const feeds: Record<Source, Promise<Batch | Job[]>> = {
+    github: fetchGithubJobs(githubToken),
+    gupy: fetchGupyJobs(),
+    vagas: fetchPortal("vagas"),
+    infojobs: fetchPortal("infojobs"),
+    catho: fetchPortal("catho"),
+    smartrecruiters: fetchSmartRecruiters(now),
+    greenhouse: fetchGreenhouse(),
+    lever: fetchLever(),
+    ashby: fetchAshby()
   };
+  const results = await Promise.allSettled(sources.map(source => feeds[source]));
+  const counts = {} as Record<Source, Counts>;
   const listings: Job[] = [];
   let failed = false;
 
   for (const [index, result] of results.entries()) {
     const source = sources[index];
+    counts[source] = { fetched: 0, approved: 0, sent: 0 };
     if (result.status === "rejected") {
       failed = true;
       console.error("Falha na consulta de vagas em " + source + ".");
       continue;
     }
-    counts[source].fetched = result.value.length;
-    listings.push(...result.value);
+    const batch = Array.isArray(result.value) ? { jobs: result.value, failures: 0 } : result.value;
+    if (batch.failures > 0) {
+      failed = true;
+      console.error(`${source}: ${batch.failures} falha(s) na leitura de páginas ou anúncios.`);
+    }
+    counts[source].fetched = batch.jobs.length;
+    listings.push(...batch.jobs);
   }
 
   const jobs = uniqueJobs(listings);

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Job, SeenState } from "./types.ts";
+import { sources, type Job, type SeenState } from "./types.ts";
 
 const defaultPath = "data/seen.json";
 
@@ -29,7 +29,7 @@ function isState(value: unknown): value is SeenState {
   const jobs = value.jobs;
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return false;
   return Object.entries(jobs).every(([key, day]) =>
-    /^(github|gupy):.+$/.test(key) && isDay(day)
+    sources.some(source => key.startsWith(source + ":") && key.length > source.length + 1) && isDay(day)
   );
 }
 

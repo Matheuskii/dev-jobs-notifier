@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { jobKey, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "../src/storage.ts";
-import type { Job, SeenState } from "../src/types.ts";
+import { sources, type Job, type SeenState } from "../src/types.ts";
 
 const now = new Date("2026-12-30T20:00:00Z");
 const job: Job = {
@@ -53,7 +53,7 @@ test("starts empty and replaces history without leaving temporary files", async 
   const state = await loadSeen(path);
   assert.deepEqual(state, { version: 1, jobs: {} });
   await saveSeen(state, path);
-  state.jobs[jobKey(job)] = "2026-12-30";
+  for (const source of sources) state.jobs[jobKey({ ...job, source })] = "2026-12-30";
   await saveSeen(state, path);
   assert.deepEqual(await loadSeen(path), state);
   assert.deepEqual(await readdir(dir), ["seen.json"]);
@@ -63,6 +63,7 @@ test("rejects malformed history without overwriting its contents", async t => {
   const { path } = await temporaryHistory(t);
   for (const raw of [
     "{",
+    '{"version":1,"jobs":{"unknown:1":"2026-12-30"}}',
     '{"version":1,"jobs":[]}',
     '{"version":2,"jobs":{}}',
     '{"version":1,"jobs":{"gupy:42":"2026-02-30"}}'

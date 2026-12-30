@@ -75,7 +75,7 @@ test("acknowledges one search and suppresses repeated commands across polling ba
   });
   const batches = [
     [update(1, "/vagas", 0, 99), update(2, "/vagas", 0), update(3, "/vagas", 1)],
-    [update(4, "/vagas", 14), update(5, "/perfil", 1), update(6, "/perfil", 2)]
+    [update(4, "/vagas", 14), update(5, "/perfil", 1), update(6, "/perfil", 2), update(7, "/ajuda", 3)]
   ];
   const events: string[] = [];
   const targets: string[] = [];
@@ -96,6 +96,12 @@ test("acknowledges one search and suppresses repeated commands across polling ba
       events.push("search");
       return Response.json([]);
     }
+    if (url.includes("pandape.") || url.includes("vagas.com.br")) {
+      return new Response("Nenhuma vaga");
+    }
+    if (url.includes("lever.co")) return Response.json([]);
+    if (url.includes("smartrecruiters.com")) return Response.json({ content: [] });
+    if (url.includes("greenhouse.io") || url.includes("ashbyhq.com")) return Response.json({ jobs: [] });
     return Response.json({ data: [], pagination: { total: 0, limit: 100, offset: 0 } });
   });
 
@@ -105,5 +111,8 @@ test("acknowledges one search and suppresses repeated commands across polling ba
     "calma parsa 2 seconds", "search", "Nenhuma vaga corresponde aos perfis agora."
   ]);
   assert.match(events[3], /Backend Java/);
-  assert.deepEqual(targets, ["42", "42", "42"]);
+  assert.match(events[4], /www\.infojobs\.com\.br/);
+  assert.match(events[4], /www\.catho\.com\.br/);
+  assert.match(events[4], /www\.google\.com\/search/);
+  assert.deepEqual(targets, ["42", "42", "42", "42"]);
 });

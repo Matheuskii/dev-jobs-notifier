@@ -1,6 +1,12 @@
+export const sources = [
+  "github", "gupy", "vagas", "infojobs", "catho", "smartrecruiters", "greenhouse", "lever", "ashby"
+] as const;
+
+export type Source = typeof sources[number];
+
 export interface Job {
   id: string;
-  source: "github" | "gupy";
+  source: Source;
   title: string;
   company: string | null;
   url: string;

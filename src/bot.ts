@@ -53,6 +53,11 @@ async function getUpdates(token: string, offset: number): Promise<Update[]> {
   return [];
 }
 
+function searchLink(label: string, query: string): string {
+  const url = "https://www.google.com/search?q=" + encodeURIComponent(query);
+  return '<a href="' + url + '">' + escapeHtml(label) + '</a>';
+}
+
 async function replies(command: string, githubToken?: string): Promise<string[]> {
   switch (command) {
     case "/ajuda":
@@ -60,7 +65,16 @@ async function replies(command: string, githubToken?: string): Promise<string[]>
         "<b>Comandos disponíveis</b>",
         "/vagas — Ver até cinco vagas em ordem de pontuação.",
         "/perfil — Consultar os perfis e as cidades da busca.",
-        "/ajuda — Mostrar estes comandos."
+        "/ajuda — Mostrar estes comandos.",
+        "",
+        "<b>Pesquisar por conta própria</b>",
+        '<a href="https://www.infojobs.com.br/">InfoJobs</a> · <a href="https://www.catho.com.br/vagas/">Catho</a>',
+        "Buscar no Google · " + [
+          searchLink("Backend Java", 'vagas "Java" (júnior OR estágio OR trainee) ("São Paulo" OR remoto)'),
+          searchLink("Suporte", 'vagas "suporte técnico" (júnior OR estágio) (Osasco OR Barueri OR "São Paulo")'),
+          searchLink("Aprendiz", 'vagas "jovem aprendiz" administrativo (Osasco OR Barueri OR Carapicuíba)')
+        ].join(" · "),
+        "Os links externos não aplicam os filtros do bot."
       ].join("\n")];
 
     case "/perfil": {
@@ -69,6 +83,7 @@ async function replies(command: string, githubToken?: string): Promise<string[]>
       );
       lines.push("Cidades: " + escapeHtml(acceptedCities.join(", ")));
       lines.push("Vagas de entrada publicadas nos últimos " + MAX_AGE_DAYS + " dias. Remotas sem restrição de cidade.");
+      lines.push("A busca exclui vagas exclusivas para PcD e tenta identificar exigências de experiência. Experiência desejável é aceita.");
       return [lines.join("\n\n")];
     }
 
