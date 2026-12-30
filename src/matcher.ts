@@ -73,15 +73,16 @@ export function matchJob(job: Job, now: Date): Match | null {
   let best: Match | null = null;
 
   const context = normalize(description);
+  const techIntern = hasTerm(title, "estagio") && /\b(?:suporte tecnico|suporte de ti|service desk|help desk)\b/.test(context);
   const development = /\b(?:desenvolvimento de sistemas|desenvolvimento de software|desenvolvedor|programador)\b/.test(title) &&
     /\b(?:java|spring boot|backend|back end|asp net)\b/.test(context);
   for (const profile of profiles) {
     if (!fields.some(field => containsAny(field, profile.terms)) &&
-        !(profile.id === "backend" && development)) continue;
+        !(profile.id === "backend" && development) && !(profile.id === "suporte" && techIntern)) continue;
     if (profile.id === "aprendiz") {
       const related = /\b(?:administrativ[oa]s?|administracao|escritorio|ti|tecnologia|informatica|suporte|java|backoffice|rh|recursos humanos|financeiro|compras|dados)\b/;
       if (!related.test(title) && (!related.test(context) ||
-          /\b(?:eventos|reposicao|frios|operacional|loja|logistica|producao|cozinha|estoque|atendente|vendas)\b/.test(title))) continue;
+          /\b(?:eventos|comercial|marketing|reposicao|frios|operacional|loja|logistica|producao|cozinha|estoque|atendente|vendas)\b/.test(title))) continue;
     }
     if (profile.id === "suporte" && /\b(?:field service|operacional|comercial|faturamento)\b/.test(title) &&
         !/\b(?:hardware|windows|linux|servidores|service desk|help desk|infraestrutura de ti)\b/.test(context)) continue;

@@ -189,6 +189,7 @@ test("rejects mandatory experience even when the role is junior", () => {
     "Obrigatório ter pelo menos 2 anos de experiência profissional com Java.",
     "Requisitos: SQL;Experiência com suporte técnico ou atendimento ao cliente;Git.",
     "Experiência prévia na função.",
+    "Windows 7 como diferencial.\nExperiência com ferramentas de antivírus corporativo.",
     "Vivência em rotinas administrativas",
     "6 meses de experiência",
     "1+ years of experience with Java",

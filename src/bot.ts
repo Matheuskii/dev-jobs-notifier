@@ -1,3 +1,6 @@
+import { selectOpen } from "./availability.ts";
+import { rank, recordVote, signalFor } from "./advisor.ts";
+import { loadPreferences, savePreferences } from "./preferences.ts";
 import { randomUUID } from "node:crypto";
 import type { Buttons } from "./telegram.ts";
 import type { Match } from "./types.ts";
@@ -86,7 +89,8 @@ function information(command: string): string {
     "/perfil — Ver seu perfil profissional",
     "/ajuda — Consultar os comandos",
     "",
-    "A busca mostra até cinco vagas por vez. Use o botão na última para ver mais.",
+    "São cinco vagas por página. Use 👍 e 👎 para ajustar a ordem das próximas buscas.",
+    "O bot cruza páginas de carreira e notícias com os anúncios das empresas.",
     "",
     "<b>Busca manual sem os filtros do bot</b>",
     '<a href="https://www.infojobs.com.br/">InfoJobs</a> · <a href="https://www.catho.com.br/vagas/">Catho</a>',
@@ -102,6 +106,7 @@ const cacheTime = 5 * 60_000;
 type Search = () => Promise<{ matches: Match[]; failed: boolean }>;
 
 export function createHandler(config: Config, search: Search = () => searchJobs(config.githubToken, new Date(), 25_000)) {
+  const preferences = loadPreferences();
   let nextSend = 0;
   let pending = Promise.resolve();
   let page: { items: Match[]; expires: number; cursor: number; button: string; partial: boolean } | undefined;
@@ -117,7 +122,7 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
 
   async function sendPage() {
     if (!page) return;
-    const batch = page.items.slice(page.cursor, page.cursor + 5);
+    const { selected: batch, cursor } = await selectOpen(page.items, page.cursor, 5, new Date());
     if (!batch.length) {
       await send(page.partial
         ? "Busca incompleta. Tente novamente mais tarde."
@@ -126,10 +131,10 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
     }
     for (const [index, match] of batch.entries()) {
       const last = index === batch.length - 1;
-      const more = last && page.cursor + 1 < page.items.length ? "more:" + randomUUID() : undefined;
+      const more = last && cursor < page.items.length ? "more:" + randomUUID() : undefined;
       const warning = page.partial && index === 0 ? "Busca parcial. Algumas fontes falharam.\n\n" : "";
-      await send(warning + formatMessage(match), { url: match.job.url, more });
-      page.cursor++;
+      await send(warning + formatMessage(match), { url: match.job.url, more, signal: signalFor(match) });
+      if (last) page.cursor = cursor;
       page.button = more ?? "";
     }
   }
@@ -137,17 +142,20 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
   async function processUpdate(update: Update) {
     const callback = update.callback_query;
     if (callback) {
+      const votes = await preferences;
+      const voted = recordVote(votes, callback.data ?? "");
       const valid = page && page.expires > Date.now() && page.button && callback.data === page.button;
       try {
         await fetch("https://api.telegram.org/bot" + config.botToken + "/answerCallbackQuery", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ callback_query_id: callback.id,
-            text: valid ? "Carregando vagas…" : "Página indisponível. Use /vagas." }),
+            text: voted ? "Preferência registrada para a próxima busca." : valid ? "Carregando vagas…" : "Página indisponível. Use /vagas." }),
           signal: AbortSignal.timeout(4000)
         });
       } catch {
         console.error("Falha ao confirmar o toque no botão.");
       }
+      if (voted) { await savePreferences(votes); return; }
       if (valid && page) {
         page.button = "";
         await sendPage();
@@ -172,6 +180,7 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
         page.cursor = 0;
         page.button = "";
       }
+      page.items = rank(page.items, await preferences);
       await sendPage();
     } finally {
       const cooldown = command === "/vagas" ? 15_000 : 3000;
@@ -187,7 +196,7 @@ export function createHandler(config: Config, search: Search = () => searchJobs(
     if (callback) {
       if (String(callback.from?.id) !== config.chatId ||
           String(callback.message?.chat?.id) !== config.chatId ||
-          typeof callback.data !== "string" || !callback.data.startsWith("more:")) return Promise.resolve();
+          typeof callback.data !== "string" || !/^(more:|vote:)/.test(callback.data)) return Promise.resolve();
     } else if (String(message?.chat?.id) !== config.chatId || !Number.isFinite(message?.date) ||
         typeof message?.text !== "string" || !["/ajuda", "/perfil", "/vagas"].includes(message.text.trim())) {
       return Promise.resolve();

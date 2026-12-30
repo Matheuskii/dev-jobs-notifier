@@ -96,6 +96,9 @@ test("acknowledges one search and suppresses repeated commands across polling ba
       events.push(body.text);
       return Response.json({ ok: true });
     }
+    if (url.startsWith("https://news.google.com/")) return new Response("<channel></channel>");
+    if (url.startsWith("https://api.tavily.com/")) return Response.json({ results: [] });
+    if (url.endsWith(".gupy.io/")) return new Response('<script id="__NEXT_DATA__">{"props":{"pageProps":{"jobs":[]}}}</script>');
     if (url.startsWith("https://api.github.com/")) {
       events.push("search");
       return Response.json([]);
@@ -147,12 +150,12 @@ test("shares the search cache and rejects repeated or unauthorized callbacks", a
   const handle = createHandler({ botToken: "fake", chatId: "42", githubToken: undefined, dryRun: false }, async () => {
     searches++;
     return { matches: Array.from({ length: 6 }, (_, i) =>
-      ({ ...match, job: { ...match.job, title: "Java Jr " + i } })), failed: false };
+      ({ ...match, job: { ...match.job, id: String(i), title: "Java Jr " + i, verified: true, url: "https://empresa.gupy.io/jobs/" + i } })), failed: false };
   });
   const request = { update_id: 1, message: { chat: { id: 42 }, text: "/vagas", date: now / 1000 } };
   await Promise.all([handle(request), handle(request)]);
   assert.equal(sent.length, 6);
-  assert.equal(sent[1].reply_markup?.inline_keyboard[0][0].url, match.job.url);
+  assert.equal(sent[1].reply_markup?.inline_keyboard[0][0].url, "https://empresa.gupy.io/jobs/0");
   const data = sent[5].reply_markup?.inline_keyboard[1][0].callback_data;
   assert.ok(data);
   const callback = { id: "a", data, from: { id: 42 }, message: { chat: { id: 42 } } };
@@ -162,7 +165,7 @@ test("shares the search cache and rejects repeated or unauthorized callbacks", a
   await handle({ update_id: 4, callback_query: callback });
   assert.equal(sent.length, 7);
   assert.match(sent[6].text, /Java Jr 5/);
-  assert.equal(sent[6].reply_markup?.inline_keyboard.length, 1);
+  assert.equal(sent[6].reply_markup?.inline_keyboard.length, 2);
   clock += 30000;
   await handle({ update_id: 5, message: { ...request.message, date: clock / 1000 } });
   assert.equal(searches, 1);

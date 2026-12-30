@@ -2,9 +2,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { MAX_ALERTS_PER_RUN, type loadConfig } from "./config.ts";
 import { matchJob } from "./matcher.ts";
 import { fetchGithubJobs } from "./sources/github.ts";
+import { fetchDiscovery } from "./sources/discovery.ts";
+import { rank, signalFor } from "./advisor.ts";
 import { fetchGupyBatch } from "./sources/gupy.ts";
 import { alreadySent, identities, markSent, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "./storage.ts";
-import { formatMessage, sendMessage } from "./telegram.ts";
+import { selectOpen } from "./availability.ts";
+import { digest, formatMessage, sendMessage } from "./telegram.ts";
 import { sources, type Job, type Match, type Source } from "./types.ts";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./sources/companies.ts";
 import { fetchSmartRecruiters } from "./sources/smartrecruiters.ts";
@@ -34,9 +37,11 @@ export async function searchJobs(githubToken?: string, now = new Date(), timeout
   const timeout = new Promise<never>((_, reject) => {
     if (timeoutMs) timer = setTimeout(() => reject(new Error("Tempo de busca esgotado.")), timeoutMs);
   });
-  const results = await Promise.allSettled(sources.map(source =>
-    timeoutMs ? Promise.race([feeds[source], timeout]) : feeds[source]
+  const queries = [...sources.map(source => feeds[source]), fetchDiscovery(now)];
+  const results = await Promise.allSettled(queries.map(query =>
+    timeoutMs ? Promise.race([query, timeout]) : query
   ));
+  const discovery = results.pop()!;
   clearTimeout(timer);
   const counts = {} as Record<Source, Counts>;
   const listings: Job[] = [];
@@ -72,6 +77,11 @@ export async function searchJobs(githubToken?: string, now = new Date(), timeout
     }
   }
 
+  if (discovery.status === "fulfilled" && !Array.isArray(discovery.value)) {
+    counts.gupy.fetched += discovery.value.jobs.length;
+    listings.unshift(...discovery.value.jobs);
+    if (discovery.value.failures) console.warn("Algumas páginas de carreira não responderam.");
+  } else console.warn("Descoberta complementar indisponível.");
   const jobs = uniqueJobs(listings);
   const matches: Match[] = [];
   for (const job of jobs) {
@@ -79,10 +89,8 @@ export async function searchJobs(githubToken?: string, now = new Date(), timeout
     if (!match) continue;
     matches.push(match);
   }
-  matches.sort((a, b) => b.score - a.score ||
-    Date.parse(b.job.publishedAt) - Date.parse(a.job.publishedAt));
   const seen = new Set<string>();
-  const distinct = matches.filter(({ job }) => {
+  const distinct = rank(matches).filter(({ job }) => {
     const keys = identities(job);
     const repeated = keys.some(key => seen.has(key));
     for (const key of keys) seen.add(key);
@@ -98,9 +106,22 @@ export async function runNotifier(config: ReturnType<typeof loadConfig>, now = n
   try {
     if (refreshSeen(state, jobs, now) && !config.dryRun) await saveSeen(state);
 
-    const pending = matches
-      .filter(match => !alreadySent(state, match.job))
-      .slice(0, MAX_ALERTS_PER_RUN);
+    const summary = process.env.DAILY_DIGEST === "true";
+    const fresh = matches.filter(match => !alreadySent(state, match.job));
+    const { selected: pending } = await selectOpen(fresh, 0, summary ? 3 : MAX_ALERTS_PER_RUN, now);
+    if (summary) {
+      const message = digest(pending, failed);
+      if (config.dryRun) console.log(message);
+      else {
+        await sendMessage(config.botToken, config.chatId, message);
+        for (const match of pending) {
+          counts[match.job.source].sent++;
+          markSent(state, match.job, now);
+        }
+        if (pending.length) await saveSeen(state);
+      }
+      return failed ? 1 : 0;
+    }
 
     for (const [index, match] of pending.entries()) {
       const message = formatMessage(match);
@@ -110,7 +131,7 @@ export async function runNotifier(config: ReturnType<typeof loadConfig>, now = n
       }
 
       if (index > 0) await sleep(1100);
-      await sendMessage(config.botToken, config.chatId, message, { url: match.job.url });
+      await sendMessage(config.botToken, config.chatId, message, { url: match.job.url, signal: signalFor(match) });
       counts[match.job.source].sent++;
       markSent(state, match.job, now);
       await saveSeen(state);

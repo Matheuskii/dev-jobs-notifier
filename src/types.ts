@@ -16,6 +16,8 @@ export interface Job {
   description: string;
   publishedAt: string;
   deadline: string | null;
+  verified?: boolean;
+  news?: { headline: string; url: string; date: string };
 }
 
 export interface Profile {
@@ -32,6 +34,9 @@ export interface Match {
   resume: string;
   score: number;
   matchedSkills: string[];
+  baseScore?: number;
+  reasons?: string[];
+  cautions?: string[];
 }
 
 export interface SeenState {

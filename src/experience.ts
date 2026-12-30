@@ -22,7 +22,7 @@ export function requiresExperience(text: string): boolean {
       optionalSection = false;
     }
 
-    if (/\b(?:sera um diferencial|serao diferenciais|desejavel|diferencial)$/.test(s) && !s.includes("experiencia")) {
+    if (/^(?:sera um diferencial|serao diferenciais|desejavel|diferencial)$/.test(s) && !s.includes("experiencia")) {
       optionalSection = true;
       continue;
     }

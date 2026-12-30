@@ -22,7 +22,7 @@ export const profiles: Profile[] = [
     terms: [
       "help desk", "helpdesk", "service desk", "suporte tecnico", "suporte de ti",
       "suporte ti", "analista de suporte", "tecnico de suporte", "it support", "assistente de ti",
-      "auxiliar de ti", "suporte n1", "suporte em informatica", "suporte de informatica", "suporte ao usuario"
+      "auxiliar de ti", "suporte n1", "analista suporte", "tecnico suporte", "suporte sistemas", "suporte em informatica", "suporte de informatica", "suporte ao usuario"
     ],
     skills: [
       "hardware", "manutencao", "linux", "redes de computadores",

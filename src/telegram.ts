@@ -30,7 +30,7 @@ function dateLabel(date: string) {
   return [day, month, year].join("/");
 }
 
-export function formatMessage({ job, resume, score, matchedSkills }: Match): string {
+export function formatMessage({ job, resume, score, matchedSkills, reasons, cautions }: Match): string {
   const info = describe(job.description);
   const location = [modes[job.workMode], job.city].filter(Boolean).join(" · ");
   const lines = ["<b>" + escapeHtml(clip(job.title, 155)) + "</b>"];
@@ -38,6 +38,12 @@ export function formatMessage({ job, resume, score, matchedSkills }: Match): str
   lines.push(escapeHtml(clip(location, 100)));
   if (info.schedule) lines.push("🕒 " + escapeHtml(info.schedule));
   if (info.salary) lines.push("💰 " + escapeHtml(clip(info.salary, 85)));
+  if (reasons?.length) lines.push("", "<b>Por que combina</b>", escapeHtml(clip(reasons.join(" · "), 210)));
+  if (cautions?.length) lines.push("", "<b>Confira antes de se candidatar</b>", escapeHtml(clip(cautions.join(" · "), 235)));
+  if (job.news) {
+    lines.push("", '<a href="' + escapeHtml(job.news.url) + '">Notícia relacionada</a> · ' +
+      dateLabel(job.news.date) + " · " + escapeHtml(clip(job.news.headline, 100)));
+  }
   const details = [
     [info.duties ? "Atividades" : "Descrição", info.duties || "Consulte o anúncio original."],
     ["Requisitos", info.requirements],
@@ -50,22 +56,42 @@ export function formatMessage({ job, resume, score, matchedSkills }: Match): str
     "Compatibilidade · " + score + "/100");
   const skills = matchedSkills.map(skill => skillNames[skill] ?? skill[0].toUpperCase() + skill.slice(1));
   if (skills.length) lines.push(escapeHtml(clip(skills.join(" · "), 175)));
+  if (job.verified) lines.push("Anúncio conferido na página da empresa");
   const deadline = job.deadline ? " · até " + dateLabel(job.deadline) : "";
   lines.push(sourceNames[job.source] + " · publicada em " + dateLabel(job.publishedAt) + deadline);
+  return lines.join("\n");
+}
+
+export function digest(items: Match[], partial: boolean): string {
+  const lines = ["<b>Resumo diário · vagas de entrada</b>"];
+  if (partial) lines.push("Consulta parcial. Algumas fontes não responderam.");
+  if (!items.length) lines.push("Sem novas vagas compatíveis nesta rodada.");
+  for (const { job, score, cautions } of items) {
+    const link = escapeHtml(job.url).replaceAll('"', "&quot;");
+    lines.push("", '<a href="' + link + '">' + escapeHtml(clip(job.title, 95)) + "</a>",
+      escapeHtml(clip([job.company, job.city, modes[job.workMode], score + "/100"].filter(Boolean).join(" · "), 135)));
+    if (cautions?.length) lines.push(escapeHtml(clip(cautions.join(" · "), 90)));
+  }
+  lines.push("", "Use /vagas para comparar as oportunidades.");
   return lines.join("\n");
 }
 
 export interface Buttons {
   url?: string;
   more?: string;
+  signal?: string;
 }
 
-export function keyboard({ url, more }: Buttons) {
+export function keyboard({ url, more, signal }: Buttons) {
   const rows = [];
   if (url && url.length <= 2048 && URL.canParse(url) && /^https?:\/\//i.test(url)) {
     rows.push([{ text: "Ver vaga e se candidatar ↗", url }]);
   }
   if (more) rows.push([{ text: "Ver mais vagas", callback_data: more }]);
+  if (signal) rows.push([
+    { text: "👍 Gostei", callback_data: "vote:u:" + signal },
+    { text: "👎 Não é pra mim", callback_data: "vote:d:" + signal }
+  ]);
   return rows.length ? { inline_keyboard: rows } : undefined;
 }
 

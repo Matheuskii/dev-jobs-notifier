@@ -36,7 +36,7 @@ export async function collect<T>(
 
 export const entryTerms = [
   "jr", "junior", "trainee", "estagio", "estagiario", "estagiaria", "aprendiz",
-  "assistente", "auxiliar", "n1", "nivel 1"
+  "assistente", "auxiliar", "n1", "nivel 1", "suporte i", "suporte sistemas i"
 ];
 
 export function candidate(title: string): boolean {
