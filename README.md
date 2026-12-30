@@ -82,6 +82,20 @@ NODE
 4. Salve o ID da sua conversa em `TELEGRAM_CHAT_ID`. Se não aparecer nenhum ID, envie `/start` novamente e confira se outro programa está consumindo as atualizações. O token `GITHUB_TOKEN` é opcional na máquina local.
 5. Para enviar alertas reais e atualizar [data/seen.json](data/seen.json), execute `npm start`. Cada chamada faz uma rodada de busca.
 
+## Bot local
+
+Com o arquivo `.env` configurado, execute `npm run bot` na raiz do projeto. Mantenha o terminal aberto e envie um dos comandos abaixo no chat indicado por `TELEGRAM_CHAT_ID`. Para encerrar o processo, use Ctrl+C.
+
+| Comando | Resposta |
+| --- | --- |
+| `/ajuda` | Mostra os três comandos e suas funções. |
+| `/perfil` | Lista os currículos, os termos de área, as cidades e o limite de idade dos anúncios. |
+| `/vagas` | Faz uma nova busca e mostra até cinco vagas por ordem de pontuação, uma por mensagem. |
+
+A consulta manual inclui vagas já enviadas e preserva o histórico dos alertas. Quando uma fonte falha, o bot informa que a busca foi parcial. Mensagens de outros chats são ignoradas.
+
+O bot consulta [getUpdates](https://core.telegram.org/bots/api#getupdates) por long polling. Mantenha uma única instância por token e verifique se não há um webhook ativo. O envio agendado de alertas funciona com o bot local desligado.
+
 ## GitHub Actions
 
 O workflow [CI](.github/workflows/ci.yml) roda em pushes e pull requests. Ele instala as dependências com `npm ci`, verifica os tipos e executa os testes sem credenciais do Telegram.
@@ -110,4 +124,4 @@ O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a c
 
 ## Próximos passos
 
-A próxima etapa é implementar um bot local com leitura contínua de atualizações do Telegram. Os comandos planejados são `/ajuda`, `/vagas` e `/perfil`, restritos ao chat configurado.
+Antes de ativar o agendamento, confira uma prévia com `npm run dry-run` e teste os três comandos no chat configurado. Depois da primeira execução do workflow, compare os totais com os alertas recebidos e confira a atualização do histórico.
