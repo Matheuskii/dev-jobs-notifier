@@ -1,0 +1,17 @@
+{
+  "name": "dev-jobs-notifier",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "26.x" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "dry-run": "node --env-file-if-exists=.env src/main.ts --dry-run",
+    "bot": "node --env-file-if-exists=.env src/bot.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3"
+  }
+}
