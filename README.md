@@ -1,13 +1,13 @@
 # dev-jobs-notifier
 
-O bot reúne vagas de entrada de nove fontes e envia até dez alertas por rodada no Telegram. Cada alerta mostra as habilidades encontradas, a pontuação e o currículo sugerido. O histórico evita repetir o mesmo anúncio quando ele aparece em várias buscas de uma fonte.
+O bot reúne vagas de entrada de nove fontes e envia até dez alertas por rodada no Telegram. Cada alerta mostra as habilidades encontradas, a pontuação e o currículo sugerido. O histórico evita repetir anúncios já enviados. O mesmo código de seleção atende ao Telegram na Azure, ao webhook na Render e aos alertas do GitHub Actions.
 
 ## Cobertura da busca
 
 | Fonte | O que o bot consulta por rodada |
 | --- | --- |
 | [GitHub](https://github.com/backend-br/vagas/issues) | Até 100 issues abertas de backend-br/vagas |
-| [Gupy](https://portal.gupy.io/) | 16 termos de busca, até duas páginas por termo |
+| [Gupy](https://portal.gupy.io/) | 24 termos de busca, até duas páginas por termo |
 | [Vagas.com](https://www.vagas.com.br/) | Oito buscas por área e cidade |
 | InfoJobs e Catho | Páginas públicas de empresas no Pandapé, 12 no domínio do InfoJobs e 6 no da Catho |
 | SmartRecruiters | Até 100 anúncios brasileiros por empresa em cinco páginas de carreira |
@@ -42,11 +42,11 @@ Os termos de busca e as habilidades estão em [src/profiles.ts](src/profiles.ts)
 
 ```mermaid
 flowchart TD
-    GH["GitHub, Gupy e Vagas.com"] --> U["Unificar por fonte e ID"]
+    GH["GitHub, Gupy e Vagas.com"] --> U["Agrupar por fonte e ID"]
     PP["InfoJobs e Catho via Pandapé"] --> U
     CP["Demais páginas de carreira"] --> U
     U --> F["Filtrar e pontuar por perfil"]
-    F --> R["Ordenar e selecionar até 10 inéditas"]
+    F --> R["Ordenar, remover duplicatas e selecionar até 10 inéditas"]
     H[("Histórico")] --> R
     R --> D{"Simulação?"}
     D -->|Sim| P["Mostrar prévia"]
@@ -54,11 +54,13 @@ flowchart TD
     T -->|Envio confirmado| H
 ```
 
-- **Prazo e nível.** A vaga precisa ter até 30 dias, prazo ainda válido e nível de entrada no título ou nas etiquetas. Um título como “Júnior/Pleno” passa pelo filtro. “Java Sênior” é descartado mesmo que uma etiqueta indique “Júnior”.
+- **Prazo e nível.** A vaga precisa ter até 30 dias, prazo ainda válido e nível de entrada no título ou nas etiquetas. O filtro também reconhece auxiliar, assistente e suporte N1. Um título como “Júnior/Pleno” passa pelo filtro. “Java Sênior” é descartado mesmo que uma etiqueta indique “Júnior”.
 - **Experiência.** O bot procura requisitos no título, nas etiquetas e na descrição. Descarta pedidos como “experiência com suporte técnico” e “seis meses de experiência”. Mantém indicações como “sem experiência”, “desejável” e “será um diferencial”. A ausência de uma exigência no texto não garante que a empresa aceite candidatos sem experiência.
 - **Exclusividade para PcD.** A busca manual e os alertas descartam anúncios com expressões como “exclusiva PcD” ou “somente para pessoas com deficiência” no título, na descrição ou nas etiquetas. Anúncios abertos a todos continuam na busca mesmo quando mencionam inclusão de PcD.
-- **Área.** O termo deve aparecer no título. No GitHub, as etiquetas também contam. O corpo do anúncio pode acrescentar habilidades à pontuação.
+- **Área.** O termo deve aparecer no título. No GitHub, as etiquetas também contam. Para desenvolvimento de sistemas ou software, a descrição também pode confirmar tecnologias de backend. O bot prioriza aprendizagem administrativa e de TI, descarta outras áreas identificadas e rejeita bancos de talentos e trabalhos freelance indicados no título. As habilidades encontradas acrescentam pontos.
 - **Localização.** Para vagas presenciais e híbridas, as cidades aceitas são Osasco, São Paulo, Barueri e Carapicuíba. Se faltar a cidade, essas modalidades são descartadas no GitHub e aceitas nas demais fontes. Vagas remotas ou de modalidade desconhecida passam pelo filtro geográfico.
+
+- **Horário e escolaridade.** O bot descarta anúncios que indicam apenas turnos noturnos ou jornadas que alcançam as 19h ou atravessam a madrugada. Mantém opções diurnas e vagas sem horário informado. Procura exigências de formação superior concluída. Confira a matrícula exigida por cada estágio e os turnos disponíveis na página original.
 
 ### Pontuação
 
@@ -69,7 +71,7 @@ flowchart TD
 | Habilidades distintas no título ou na descrição | 5 por habilidade, até 30 |
 | Trabalho remoto ou cidade aceita | 10 |
 
-Uma vaga remota de Java Júnior que pede SQL e Git soma **85 pontos**. Java, SQL e Git contam uma vez cada. Se mais de um perfil servir, vence a maior pontuação. Em empate, prevalece a ordem dos perfis na tabela. A nota define a ordem de envio. As vagas além do limite podem entrar na próxima execução se continuarem disponíveis e atenderem aos filtros.
+Uma vaga remota de Java Júnior que pede SQL e Git soma **85 pontos**. Java, SQL e Git contam uma vez cada. Se mais de um perfil servir, vence a maior pontuação. Em empate, prevalece a ordem dos perfis na tabela. A nota define a ordem de envio e anúncios mais recentes desempatam. Os pontos refletem os termos identificados, sem estimar a chance de contratação. As vagas além do limite podem entrar na próxima execução se continuarem disponíveis e atenderem aos filtros.
 
 ## Configurar o Telegram
 
@@ -107,14 +109,33 @@ Com o arquivo `.env` configurado, execute `npm run bot` na raiz do projeto. Mant
 | Comando | Resposta |
 | --- | --- |
 | `/ajuda` | Mostra os três comandos e os atalhos de busca manual. |
-| `/perfil` | Lista os currículos, os termos de área, as cidades e o limite de idade dos anúncios. |
-| `/vagas` | Faz uma nova busca e mostra até cinco vagas por ordem de pontuação, uma por mensagem. |
+| `/perfil` | Resume as áreas profissionais, a disponibilidade e os filtros. |
+| `/vagas` | Mostra até cinco oportunidades por página, uma por mensagem. |
 
-Ao receber `/vagas`, o bot responde “calma parsa 2 seconds” antes de consultar as fontes. O tempo da busca varia. O bot ignora repetições de `/vagas` por 15 segundos a partir do início do processamento ou até terminar de enviar os resultados, o que durar mais. Para `/ajuda` e `/perfil`, o intervalo mínimo entre pedidos iguais é de 3 segundos. Os intervalos são independentes e ficam na memória do processo.
+Cada mensagem mostra trechos das atividades e dos requisitos, benefícios, salário e horário quando identificados, a fonte, as datas, a pontuação e o currículo sugerido. **Ver vaga e se candidatar** abre o anúncio completo. **Ver mais vagas** aparece na última mensagem quando há outra página. O botão usado expira após o avanço.
+
+Em uma nova consulta, o bot responde “calma parsa 2 seconds” antes de buscar. O tempo da busca varia. A consulta manual aguarda até 25 segundos pelas fontes e aproveita as que responderam. Os resultados ficam em memória por cinco minutos, ou 30 segundos em uma consulta parcial. Repetir `/vagas` nesse intervalo volta à primeira página. O cache e os botões expiram em uma reinicialização.
+
+O bot ignora repetições de `/vagas` por 15 segundos a partir do início do processamento ou até terminar de enviar os resultados, o que durar mais. Para `/ajuda` e `/perfil`, o intervalo mínimo entre pedidos iguais é de 3 segundos. Os intervalos são independentes e ficam na memória do processo.
 
 A consulta manual inclui vagas já enviadas e preserva o histórico dos alertas. Quando uma fonte falha, o bot informa que a busca foi parcial. Mensagens de outros chats são ignoradas.
 
 O bot consulta [getUpdates](https://core.telegram.org/bots/api#getupdates) por long polling. Mantenha uma única instância por token e verifique se não há um webhook ativo. O envio agendado de alertas funciona com o bot local desligado.
+
+## Webhook na Render
+
+A configuração em [render.yaml](render.yaml) prepara um serviço web gratuito com Node 26. A busca por comandos roda nesse serviço. Os alertas continuam no GitHub Actions e o histórico permanece no repositório.
+
+1. No painel da Render, crie um **Blueprint** vinculado à branch `main` e confirme o plano **Free**. Informe `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` nos campos privados. Na primeira implantação, use `REGISTER_WEBHOOK=false`. O Blueprint gera `WEBHOOK_SECRET`. O token pessoal do GitHub é dispensável.
+2. Verifique se `GET /healthz` retorna `ok`. O servidor escuta em `0.0.0.0` na porta `PORT`. Enquanto o registro estiver desativado, a instância em polling continua atendendo na Azure.
+3. Para migrar, encerre o processo de polling na Azure. Altere `REGISTER_WEBHOOK` para `true` na Render e reimplante. O servidor registra `RENDER_EXTERNAL_URL` com a rota `/telegram` e registra a confirmação do Telegram no log. Fora da Render, use `WEBHOOK_URL` com a origem HTTPS, sem caminho. Use um segredo aleatório de ao menos 32 caracteres.
+4. Confira `/ajuda`, `/perfil` e `/vagas` no chat autorizado. Para voltar à Azure, primeiro suspenda o serviço ou desative `REGISTER_WEBHOOK` e aguarde a nova implantação. Na Azure, execute `npm run webhook:disable` e depois `npm run bot`. O comando de retorno preserva as atualizações pendentes.
+
+Para testar o servidor em uma máquina local, configure um segredo de teste e mantenha `REGISTER_WEBHOOK=false`. Execute `npm run webhook` e consulte `http://localhost:10000/healthz`. Os testes automatizados simulam o registro e a remoção, sem alterar o bot real.
+
+O endpoint aceita somente requisições POST autenticadas com o cabeçalho de segredo do Telegram. A aplicação transforma o segredo da Render em base64url para o registro. Responde ao Telegram antes da busca e processa os comandos em sequência. As últimas 512 atualizações ficam na memória para evitar reprocessamento. Uma reinicialização pode interromper comandos em andamento.
+
+O [plano gratuito da Render](https://render.com/docs/free) entra em repouso após 15 minutos sem tráfego recebido. O primeiro comando pode demorar cerca de um minuto a mais. O serviço não faz requisições artificiais para permanecer ativo. Consulte também a [documentação de webhooks do Telegram](https://core.telegram.org/bots/api#setwebhook).
 
 ## GitHub Actions
 
@@ -132,16 +153,16 @@ O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a c
 
 - O Node 26 executa TypeScript diretamente. O compilador verifica os tipos sem gerar JavaScript. O projeto usa apenas recursos nativos em produção.
 - As consultas rodam com `Promise.allSettled`. Se uma fonte falhar, as demais ainda podem gerar alertas. O código de saída 1 sinaliza a falha. Nas consultas, cada tentativa tem limite de 15 segundos, com até duas novas tentativas para erros de rede, HTTP 429 ou 5xx.
-- O histórico usa a chave `fonte:id` e a última data de aparição em UTC. Uma vaga nova só entra após confirmação do Telegram. A gravação usa arquivo temporário e renomeação. Um histórico inválido interrompe a execução para preservar os dados. Registros ausentes por 90 dias expiram.
+- O histórico usa a chave `fonte:id` e a última data de aparição em UTC. Chaves auxiliares com SHA-256 identificam links sem parâmetros de rastreamento e anúncios de descrição longa idêntica, mesma empresa, cargo, cidade e modalidade. Vagas com endereços e horários distintos podem ser ofertas separadas. Uma vaga nova só entra após confirmação do Telegram. A gravação usa arquivo temporário e renomeação. Um histórico inválido interrompe a execução para preservar os dados. Registros ausentes por 90 dias expiram.
 - Cada processo aguarda pelo menos 1,1 segundo entre respostas consecutivas e respeita o tempo indicado pelo Telegram em caso de limite de requisições.
 
 ## Limitações
 
 - A Gupy usa um endpoint não documentado, sujeito a mudanças. A busca consulta até duas páginas por termo. O GitHub fornece até 100 issues abertas por rodada.
-- Anúncios com IDs diferentes podem representar a mesma vaga. Os filtros de experiência e exclusividade dependem do texto disponível e podem errar quando o anúncio é ambíguo ou omite requisitos. Confira o anúncio antes de se candidatar.
+- A mesma vaga com links e textos diferentes ainda pode aparecer duas vezes. Os resumos usam trechos do anúncio e podem omitir informações. Os filtros de experiência e exclusividade dependem do texto disponível e podem errar quando o anúncio é ambíguo ou omite requisitos. Confira o anúncio antes de se candidatar.
 - Cada cópia do repositório usa seu próprio histórico. Rodar envios locais e agendados com históricos diferentes pode repetir alertas.
 - O [agendamento do GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) usa a branch padrão e pode atrasar. Em repositórios públicos, o GitHub desativa os agendamentos após 60 dias sem atividade no repositório.
 
 ## Próximos passos
 
-Antes de ativar o agendamento, confira uma prévia com `npm run dry-run` e teste os três comandos no chat configurado. Depois da primeira execução do workflow, compare os totais com os alertas recebidos e confira a atualização do histórico.
+Confira a prévia com `npm run dry-run` ao ajustar os filtros e teste os três comandos no chat configurado. Depois da primeira execução do workflow, compare os totais com os alertas recebidos e confira a atualização do histórico.

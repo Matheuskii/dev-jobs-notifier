@@ -7,6 +7,8 @@
     "start": "node --env-file-if-exists=.env src/main.ts",
     "dry-run": "node --env-file-if-exists=.env src/main.ts --dry-run",
     "bot": "node --env-file-if-exists=.env src/bot.ts",
+    "webhook": "node --env-file-if-exists=.env src/webhook.ts",
+    "webhook:disable": "node --env-file-if-exists=.env src/webhook.ts --disable",
     "test": "node --test",
     "typecheck": "tsc --noEmit"
   },

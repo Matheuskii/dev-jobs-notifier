@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: dev-jobs-notifier
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run typecheck
+    startCommand: npm run webhook
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "26.15.1"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: REGISTER_WEBHOOK
+        sync: false
