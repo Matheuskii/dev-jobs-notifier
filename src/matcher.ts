@@ -13,6 +13,25 @@ function containsAny(text: string, terms: string[]): boolean {
   return terms.some(term => hasTerm(text, term));
 }
 
+const restriction = "(?:exclusiv[oa]s?|exclusivamente|somente|apenas|restrit[oa]s?|reservad[oa]s?)";
+const audience = "(?:pessoas?|profissiona(?:l|is)|candidat[oa]s?)";
+const disability = "(?:pcds?|com deficiencia)";
+const exclusive = new RegExp(
+  "\\b" + restriction + " (?:para |a |as |aos |p )?(?:" + audience + " )?" + disability + "\\b"
+);
+const negated = new RegExp(
+  "\\bnao (?:e |sao )?(?:uma |um )?(?:vagas? |oportunidades? )?" + restriction + "\\b", "g"
+);
+const reversed = /\bpcds? (?:exclusiv[oa]s?|somente|only)\b/;
+
+function isPcdOnly(text: string): boolean {
+  // Uma vaga aberta a PcD pode dizer explicitamente que não é exclusiva.
+  const normalized = normalize(text.replace(/<[^>]*>|&nbsp;/gi, " "))
+    .replace(/\bp c d(s?)\b/g, "pcd$1")
+    .replace(negated, "");
+  return exclusive.test(normalized) || reversed.test(normalized);
+}
+
 export function matchJob(job: Job, now: Date): Match | null {
   const published = Date.parse(job.publishedAt);
   const cutoff = now.getTime() - MAX_AGE_DAYS * 86_400_000;
@@ -22,6 +41,8 @@ export function matchJob(job: Job, now: Date): Match | null {
   const entryTitle = containsAny(job.title, entryTerms);
   if (!entryTitle && containsAny(job.title, advancedTerms)) return null;
   if (!entryTitle && !job.labels.some(label => containsAny(label, entryTerms))) return null;
+
+  if ([job.title, ...job.labels, job.description].some(isPcdOnly)) return null;
 
   const local = acceptedCities.some(city => normalize(city) === normalize(job.city ?? ""));
   if (job.workMode === "onsite" || job.workMode === "hybrid") {

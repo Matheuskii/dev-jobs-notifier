@@ -153,3 +153,33 @@ test("caps skills at 30 points and selects the best profile with stable ties", (
   assert.equal(match({ title, description: "Excel" })?.profileId, "backend");
   assert.equal(match({ title, description: "Excel e Power BI" })?.profileId, "aprendiz");
 });
+
+test("rejects listings explicitly restricted to applicants with disabilities", () => {
+  for (const title of [
+    "Desenvolvedor Java Júnior - Trainee (Exclusiva PcD)",
+    "Java Jr — EXCLUSIVO PCD",
+    "Java Júnior | Apenas para P.C.D.",
+    "Estágio em suporte técnico - PcD exclusivo",
+    "Jovem Aprendiz - Exclusivo para pessoas com deficiência"
+  ]) {
+    assert.equal(match({ title }), null, title);
+  }
+  assert.equal(match({ source: "github", labels: ["Somente PcDs"] }), null);
+  assert.equal(match({
+    description: "Vaga destinada exclusivamente a <b>pessoas com deficiência</b>."
+  }), null);
+  assert.equal(match({ description: "Oportunidade reservada para candidatos PcD." }), null);
+});
+
+test("keeps open listings that welcome applicants with disabilities", () => {
+  for (const description of [
+    "Nossas vagas estão e sempre estarão abertas para pessoas com deficiência (PCDs).",
+    "Esta vaga também aceita PcD.",
+    "Esta não é uma vaga exclusiva para pessoas com deficiência.",
+    "Vaga não exclusiva PcD.",
+    "Benefício exclusivo para colaboradores. Pessoas com deficiência são bem-vindas."
+  ]) {
+    assert.equal(match({ description })?.score, 75, description);
+  }
+  assert.ok(match({ source: "github", labels: ["PcD"] }));
+});
