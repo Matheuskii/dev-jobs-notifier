@@ -8,7 +8,7 @@ type Config = ReturnType<typeof loadConfig>;
 
 interface Update {
   update_id: number;
-  message?: { chat: { id: number }; text?: string };
+  message?: { chat: { id: number }; date: number; text?: string };
 }
 
 interface UpdatesResponse {
@@ -89,8 +89,18 @@ async function replies(command: string, githubToken?: string): Promise<string[]>
   }
 }
 
-async function runBot(config: Config): Promise<void> {
+export async function runBot(config: Config): Promise<void> {
   let offset = 0;
+  let nextSend = 0;
+  const nextCommand = new Map<string, number>();
+
+  async function send(text: string) {
+    const wait = nextSend - Date.now();
+    if (wait > 0) await sleep(wait);
+    await sendMessage(config.botToken, config.chatId, text);
+    nextSend = Date.now() + 1100;
+  }
+
   console.log("Bot em execução. Use Ctrl+C para encerrar.");
 
   while (true) {
@@ -101,22 +111,33 @@ async function runBot(config: Config): Promise<void> {
       offset = update_id + 1;
       if (!message?.text || String(message.chat.id) !== config.chatId) continue;
 
+      const command = message.text.trim();
+      if (!["/ajuda", "/perfil", "/vagas"].includes(command)) continue;
+
+      // Uma repetição pode chegar durante a busca e só ser lida no próximo lote.
+      const sentAt = message.date * 1000;
+      if (sentAt < (nextCommand.get(command) ?? 0)) continue;
+
+      const started = Date.now();
       try {
-        const messages = await replies(message.text.trim(), config.githubToken);
-        for (const [index, text] of messages.entries()) {
-          if (index > 0) await sleep(1100);
-          await sendMessage(config.botToken, config.chatId, text);
-        }
+        if (command === "/vagas") await send("calma parsa 2 seconds");
+        const messages = await replies(command, config.githubToken);
+        for (const text of messages) await send(text);
       } catch {
         console.error("Não foi possível responder ao comando. O bot continuará em execução.");
+      } finally {
+        const cooldown = command === "/vagas" ? 15_000 : 3000;
+        nextCommand.set(command, Math.max(started + cooldown, Date.now()));
       }
     }
   }
 }
 
-try {
-  await runBot(loadConfig(false));
-} catch (error) {
-  console.error(error instanceof Error ? error.message : "Falha ao iniciar o bot.");
-  process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    await runBot(loadConfig(false));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Falha ao iniciar o bot.");
+    process.exitCode = 1;
+  }
 }

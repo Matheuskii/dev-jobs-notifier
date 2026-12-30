@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runBot } from "../src/bot.ts";
 import { escapeHtml, formatMessage, sendMessage } from "../src/telegram.ts";
 import type { Match } from "../src/types.ts";
 
@@ -63,4 +64,46 @@ test("keeps the bot token and request URL out of network errors", async t => {
     assert.doesNotMatch(error.message, /fake-token|api\.telegram\.org/);
     return true;
   });
+});
+
+test("acknowledges one search and suppresses repeated commands across polling batches", async t => {
+  const now = Date.parse("2026-12-30T20:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const update = (id: number, text: string, seconds: number, chat = 42) => ({
+    update_id: id,
+    message: { chat: { id: chat }, text, date: now / 1000 + seconds }
+  });
+  const batches = [
+    [update(1, "/vagas", 0, 99), update(2, "/vagas", 0), update(3, "/vagas", 1)],
+    [update(4, "/vagas", 14), update(5, "/perfil", 1), update(6, "/perfil", 2)]
+  ];
+  const events: string[] = [];
+  const targets: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/getUpdates")) {
+      const result = batches.shift();
+      // O conflito encerra o long polling depois dos dois lotes simulados.
+      if (!result) return Response.json({ ok: false }, { status: 409 });
+      return Response.json({ ok: true, result });
+    }
+    if (url.endsWith("/sendMessage")) {
+      const body = JSON.parse(String(options.body));
+      targets.push(body.chat_id);
+      events.push(body.text);
+      return Response.json({ ok: true });
+    }
+    if (url.startsWith("https://api.github.com/")) {
+      events.push("search");
+      return Response.json([]);
+    }
+    return Response.json({ data: [], pagination: { total: 0, limit: 100, offset: 0 } });
+  });
+
+  const config = { botToken: "fake-token", chatId: "42", githubToken: undefined, dryRun: false };
+  await assert.rejects(runBot(config), /Conflito/);
+  assert.deepEqual(events.slice(0, 3), [
+    "calma parsa 2 seconds", "search", "Nenhuma vaga corresponde aos perfis agora."
+  ]);
+  assert.match(events[3], /Backend Java/);
+  assert.deepEqual(targets, ["42", "42", "42"]);
 });
