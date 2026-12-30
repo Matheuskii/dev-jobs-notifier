@@ -39,6 +39,7 @@ flowchart TD
 ```
 
 - **Prazo e nível.** A vaga precisa ter até 30 dias, prazo ainda válido e nível de entrada no título ou nas etiquetas. Um título como “Júnior/Pleno” passa pelo filtro. “Java Sênior” é descartado mesmo que uma etiqueta indique “Júnior”.
+- **Exclusividade para PcD.** A busca manual e os alertas descartam anúncios com expressões como “exclusiva PcD” ou “somente para pessoas com deficiência” no título, na descrição ou nas etiquetas. Anúncios abertos a todos continuam na busca mesmo quando mencionam inclusão de PcD.
 - **Área.** O termo deve aparecer no título. No GitHub, as etiquetas também contam. O corpo do anúncio pode acrescentar habilidades à pontuação.
 - **Localização.** Para vagas presenciais e híbridas, as cidades aceitas são Osasco, São Paulo, Barueri e Carapicuíba. Se faltar a cidade, essas modalidades são descartadas no GitHub e aceitas na Gupy. Vagas remotas ou de modalidade desconhecida passam pelo filtro geográfico.
 
@@ -120,7 +121,7 @@ O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a c
 ## Limitações
 
 - A Gupy usa um endpoint não documentado, sujeito a mudanças. A busca consulta até duas páginas por termo. O GitHub fornece até 100 issues abertas por rodada.
-- Anúncios com IDs diferentes podem representar a mesma vaga. Os filtros não verificam todos os requisitos, inclusive exclusividade para PcD. Confira o anúncio antes de se candidatar.
+- Anúncios com IDs diferentes podem representar a mesma vaga. O filtro de exclusividade depende do texto disponível e pode deixar passar uma restrição mencionada só na página de candidatura. Confira o anúncio antes de se candidatar.
 - Cada cópia do repositório usa seu próprio histórico. Rodar envios locais e agendados com históricos diferentes pode repetir alertas.
 - O [agendamento do GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) usa a branch padrão e pode atrasar. Em repositórios públicos, o GitHub desativa os agendamentos após 60 dias sem atividade no repositório.
 
