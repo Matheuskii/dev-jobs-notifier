@@ -1,12 +1,16 @@
+import { randomUUID } from "node:crypto";
+import type { Buttons } from "./telegram.ts";
+import type { Match } from "./types.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { loadConfig, MAX_AGE_DAYS } from "./config.ts";
 import { searchJobs } from "./notifier.ts";
-import { acceptedCities, profiles } from "./profiles.ts";
+import { acceptedCities } from "./profiles.ts";
 import { escapeHtml, formatMessage, sendMessage } from "./telegram.ts";
 
 type Config = ReturnType<typeof loadConfig>;
 
-interface Update {
+export interface Update {
+  callback_query?: { id: string; data?: string; from: { id: number }; message?: { chat: { id: number } } };
   update_id: number;
   message?: { chat: { id: number }; date: number; text?: string };
 }
@@ -25,7 +29,7 @@ async function getUpdates(token: string, offset: number): Promise<Update[]> {
     response = await fetch("https://api.telegram.org/bot" + token + "/getUpdates", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offset, timeout: 30, allowed_updates: ["message"] }),
+      body: JSON.stringify({ offset, timeout: 30, allowed_updates: ["message", "callback_query"] }),
       signal: AbortSignal.timeout(40_000)
     });
     data = await response.json() as UpdatesResponse;
@@ -58,92 +62,155 @@ function searchLink(label: string, query: string): string {
   return '<a href="' + url + '">' + escapeHtml(label) + '</a>';
 }
 
-async function replies(command: string, githubToken?: string): Promise<string[]> {
-  switch (command) {
-    case "/ajuda":
-      return [[
-        "<b>Comandos disponíveis</b>",
-        "/vagas — Ver até cinco vagas em ordem de pontuação.",
-        "/perfil — Consultar os perfis e as cidades da busca.",
-        "/ajuda — Mostrar estes comandos.",
-        "",
-        "<b>Pesquisar por conta própria</b>",
-        '<a href="https://www.infojobs.com.br/">InfoJobs</a> · <a href="https://www.catho.com.br/vagas/">Catho</a>',
-        "Buscar no Google · " + [
-          searchLink("Backend Java", 'vagas "Java" (júnior OR estágio OR trainee) ("São Paulo" OR remoto)'),
-          searchLink("Suporte", 'vagas "suporte técnico" (júnior OR estágio) (Osasco OR Barueri OR "São Paulo")'),
-          searchLink("Aprendiz", 'vagas "jovem aprendiz" administrativo (Osasco OR Barueri OR Carapicuíba)')
-        ].join(" · "),
-        "Os links externos não aplicam os filtros do bot."
-      ].join("\n")];
-
-    case "/perfil": {
-      const lines = profiles.map(profile =>
-        "<b>" + escapeHtml(profile.resume) + "</b>\n" + escapeHtml(profile.terms.join(", "))
-      );
-      lines.push("Cidades: " + escapeHtml(acceptedCities.join(", ")));
-      lines.push("Vagas de entrada publicadas nos últimos " + MAX_AGE_DAYS + " dias. Remotas sem restrição de cidade.");
-      lines.push("A busca exclui vagas exclusivas para PcD e tenta identificar exigências de experiência. Experiência desejável é aceita.");
-      return [lines.join("\n\n")];
-    }
-
-    case "/vagas": {
-      const { matches, failed } = await searchJobs(githubToken);
-      const messages = matches.slice(0, 5).map(formatMessage);
-      if (messages.length === 0) {
-        return [failed
-          ? "Busca incompleta. Não encontrei vagas nas fontes disponíveis. Tente novamente mais tarde."
-          : "Nenhuma vaga corresponde aos perfis agora."];
-      }
-      if (failed) messages[0] = "Busca parcial. Uma fonte falhou.\n\n" + messages[0];
-      return messages;
-    }
-
-    default:
-      return [];
+function information(command: string): string {
+  if (command === "/perfil") {
+    return [
+      "<b>Seu perfil profissional</b>",
+      "Primeira oportunidade · formação técnica em Desenvolvimento de Sistemas",
+      "",
+      "• Backend Java e desenvolvimento de sistemas",
+      "• Suporte de TI, help desk e redes",
+      "• Jovem aprendiz em administração ou tecnologia",
+      "",
+      "<b>Disponibilidade</b>",
+      "Manhã e tarde · remoto ou " + escapeHtml(acceptedCities.join(", ")),
+      "",
+      "Vagas dos últimos " + MAX_AGE_DAYS + " dias. Experiência opcional é aceita. " +
+        "A busca descarta exigências de experiência identificadas, bancos de talentos e vagas exclusivas para PcD.",
+      "Confira os requisitos de matrícula nos estágios."
+    ].join("\n");
   }
+  return [
+    "<b>Comandos disponíveis</b>",
+    "/vagas — Buscar oportunidades",
+    "/perfil — Ver seu perfil profissional",
+    "/ajuda — Consultar os comandos",
+    "",
+    "A busca mostra até cinco vagas por vez. Use o botão na última para ver mais.",
+    "",
+    "<b>Busca manual sem os filtros do bot</b>",
+    '<a href="https://www.infojobs.com.br/">InfoJobs</a> · <a href="https://www.catho.com.br/vagas/">Catho</a>',
+    "Google · " + [
+      searchLink("Backend Java", 'vagas "Java" (júnior OR estágio OR trainee) ("São Paulo" OR remoto)'),
+      searchLink("Suporte", 'vagas "suporte técnico" (júnior OR estágio) (Osasco OR Barueri OR "São Paulo")'),
+      searchLink("Aprendiz", 'vagas "jovem aprendiz" administrativo (Osasco OR Barueri OR Carapicuíba)')
+    ].join(" · ")
+  ].join("\n");
 }
 
-export async function runBot(config: Config): Promise<void> {
-  let offset = 0;
-  let nextSend = 0;
-  const nextCommand = new Map<string, number>();
+const cacheTime = 5 * 60_000;
+type Search = () => Promise<{ matches: Match[]; failed: boolean }>;
 
-  async function send(text: string) {
+export function createHandler(config: Config, search: Search = () => searchJobs(config.githubToken, new Date(), 25_000)) {
+  let nextSend = 0;
+  let pending = Promise.resolve();
+  let page: { items: Match[]; expires: number; cursor: number; button: string; partial: boolean } | undefined;
+  const nextCommand = new Map<string, number>();
+  const handled = new Set<number>();
+
+  async function send(text: string, buttons?: Buttons) {
     const wait = nextSend - Date.now();
     if (wait > 0) await sleep(wait);
-    await sendMessage(config.botToken, config.chatId, text);
+    await sendMessage(config.botToken, config.chatId, text, buttons);
     nextSend = Date.now() + 1100;
   }
 
-  console.log("Bot em execução. Use Ctrl+C para encerrar.");
+  async function sendPage() {
+    if (!page) return;
+    const batch = page.items.slice(page.cursor, page.cursor + 5);
+    if (!batch.length) {
+      await send(page.partial
+        ? "Busca incompleta. Tente novamente mais tarde."
+        : "Nenhuma vaga corresponde aos perfis agora.");
+      return;
+    }
+    for (const [index, match] of batch.entries()) {
+      const last = index === batch.length - 1;
+      const more = last && page.cursor + 1 < page.items.length ? "more:" + randomUUID() : undefined;
+      const warning = page.partial && index === 0 ? "Busca parcial. Algumas fontes falharam.\n\n" : "";
+      await send(warning + formatMessage(match), { url: match.job.url, more });
+      page.cursor++;
+      page.button = more ?? "";
+    }
+  }
 
+  async function processUpdate(update: Update) {
+    const callback = update.callback_query;
+    if (callback) {
+      const valid = page && page.expires > Date.now() && page.button && callback.data === page.button;
+      try {
+        await fetch("https://api.telegram.org/bot" + config.botToken + "/answerCallbackQuery", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callback_query_id: callback.id,
+            text: valid ? "Carregando vagas…" : "Página indisponível. Use /vagas." }),
+          signal: AbortSignal.timeout(4000)
+        });
+      } catch {
+        console.error("Falha ao confirmar o toque no botão.");
+      }
+      if (valid && page) {
+        page.button = "";
+        await sendPage();
+      }
+      return;
+    }
+
+    const message = update.message!;
+    const command = message.text!.trim();
+    if (message.date * 1000 < (nextCommand.get(command) ?? 0)) return;
+    const started = Date.now();
+    try {
+      if (command !== "/vagas") return await send(information(command));
+      if (!page || page.expires <= started) {
+        await send("calma parsa 2 seconds");
+        const { matches, failed } = await search();
+        page = {
+          items: matches, cursor: 0, button: "", partial: failed,
+          expires: Date.now() + (failed ? 30_000 : cacheTime)
+        };
+      } else {
+        page.cursor = 0;
+        page.button = "";
+      }
+      await sendPage();
+    } finally {
+      const cooldown = command === "/vagas" ? 15_000 : 3000;
+      nextCommand.set(command, Math.max(started + cooldown, Date.now()));
+    }
+  }
+
+  // O webhook pode reenviar a mesma atualização ou entregar duas ao mesmo tempo.
+  return (update: Update): Promise<void> => {
+    if (!Number.isSafeInteger(update?.update_id) || handled.has(update.update_id)) return Promise.resolve();
+    const callback = update.callback_query;
+    const message = update.message;
+    if (callback) {
+      if (String(callback.from?.id) !== config.chatId ||
+          String(callback.message?.chat?.id) !== config.chatId ||
+          typeof callback.data !== "string" || !callback.data.startsWith("more:")) return Promise.resolve();
+    } else if (String(message?.chat?.id) !== config.chatId || !Number.isFinite(message?.date) ||
+        typeof message?.text !== "string" || !["/ajuda", "/perfil", "/vagas"].includes(message.text.trim())) {
+      return Promise.resolve();
+    }
+    handled.add(update.update_id);
+    if (handled.size > 512) handled.delete(handled.values().next().value!);
+    pending = pending.then(() => processUpdate(update)).catch(() => {
+      console.error("Não foi possível responder ao comando. O bot continuará em execução.");
+    });
+    return pending;
+  };
+}
+
+export async function runBot(config: Config): Promise<void> {
+  const handle = createHandler(config);
+  let offset = 0;
+  console.log("Bot em execução. Use Ctrl+C para encerrar.");
   while (true) {
     const updates = await getUpdates(config.botToken, offset);
-    for (const { update_id, message } of updates) {
-      if (update_id < offset) continue;
-      // Avança também nos chats ignorados para não receber o mesmo lote novamente.
-      offset = update_id + 1;
-      if (!message?.text || String(message.chat.id) !== config.chatId) continue;
-
-      const command = message.text.trim();
-      if (!["/ajuda", "/perfil", "/vagas"].includes(command)) continue;
-
-      // Uma repetição pode chegar durante a busca e só ser lida no próximo lote.
-      const sentAt = message.date * 1000;
-      if (sentAt < (nextCommand.get(command) ?? 0)) continue;
-
-      const started = Date.now();
-      try {
-        if (command === "/vagas") await send("calma parsa 2 seconds");
-        const messages = await replies(command, config.githubToken);
-        for (const text of messages) await send(text);
-      } catch {
-        console.error("Não foi possível responder ao comando. O bot continuará em execução.");
-      } finally {
-        const cooldown = command === "/vagas" ? 15_000 : 3000;
-        nextCommand.set(command, Math.max(started + cooldown, Date.now()));
-      }
+    for (const update of updates) {
+      if (update.update_id < offset) continue;
+      offset = update.update_id + 1;
+      await handle(update);
     }
   }
 }

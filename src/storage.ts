@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { normalize } from "./lib/text.ts";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sources, type Job, type SeenState } from "./types.ts";
@@ -17,6 +19,36 @@ export function uniqueJobs(jobs: Job[]): Job[] {
   return Array.from(unique.values());
 }
 
+// IDs diferentes podem apontar para a mesma página ou reproduzir o mesmo anúncio.
+export function identities(job: Job): string[] {
+  const keys = [jobKey(job)];
+  const fingerprint = (text: string) =>
+    "duplicate:" + createHash("sha256").update(text).digest("hex");
+  if (URL.canParse(job.url)) {
+    const url = new URL(job.url);
+    for (const param of [...url.searchParams.keys()]) {
+      if (/^(?:utm_.*|fbclid|gclid|jobBoardSource)$/i.test(param)) url.searchParams.delete(param);
+    }
+    url.searchParams.sort();
+    if (!url.hash.startsWith("#/")) url.hash = "";
+    if (url.pathname !== "/" || url.search || url.hash) keys.push(fingerprint(url.href));
+  }
+  const text = normalize(job.description);
+  if (job.company && text.length >= 100 && (job.city || job.workMode === "remote")) {
+    const fields = [job.company, job.title, job.city ?? "", job.workMode].map(normalize);
+    keys.push(fingerprint([...fields, text].join("|")));
+  }
+  return keys;
+}
+
+export function alreadySent(state: SeenState, job: Job): boolean {
+  return identities(job).some(key => Object.hasOwn(state.jobs, key));
+}
+
+export function markSent(state: SeenState, job: Job, now: Date): void {
+  for (const key of identities(job)) state.jobs[key] = dayOf(now);
+}
+
 function isDay(value: unknown): boolean {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const time = Date.parse(value);
@@ -29,7 +61,8 @@ function isState(value: unknown): value is SeenState {
   const jobs = value.jobs;
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return false;
   return Object.entries(jobs).every(([key, day]) =>
-    sources.some(source => key.startsWith(source + ":") && key.length > source.length + 1) && isDay(day)
+    (sources.some(source => key.startsWith(source + ":") && key.length > source.length + 1) ||
+      /^duplicate:[a-f0-9]{64}$/.test(key)) && isDay(day)
   );
 }
 
@@ -61,8 +94,10 @@ export function refreshSeen(state: SeenState, jobs: Job[], now: Date): boolean {
   let changed = false;
 
   for (const job of jobs) {
-    const key = jobKey(job);
-    if (Object.hasOwn(state.jobs, key) && state.jobs[key] !== today) {
+    const keys = identities(job);
+    if (!keys.some(key => Object.hasOwn(state.jobs, key))) continue;
+    for (const key of keys) {
+      if (state.jobs[key] === today) continue;
       state.jobs[key] = today;
       changed = true;
     }

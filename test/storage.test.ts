@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { jobKey, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "../src/storage.ts";
+import { alreadySent, markSent, jobKey, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "../src/storage.ts";
 import { sources, type Job, type SeenState } from "../src/types.ts";
 
 const now = new Date("2026-12-30T20:00:00Z");
@@ -34,8 +34,9 @@ test("deduplicates by source and ID across different queries", () => {
 
 test("refreshes known listings without registering new ones", () => {
   const state: SeenState = { version: 1, jobs: { "gupy:42": "2026-12-29" } };
-  assert.ok(refreshSeen(state, [job, { ...job, id: "43" }], now));
-  assert.deepEqual(state.jobs, { "gupy:42": "2026-12-30" });
+  assert.ok(refreshSeen(state, [job, { ...job, id: "43", url: "https://example.org/43" }], now));
+  assert.equal(state.jobs["gupy:42"], "2026-12-30");
+  assert.equal(state.jobs["gupy:43"], undefined);
   assert.equal(refreshSeen(state, [job], now), false);
 });
 
@@ -72,4 +73,19 @@ test("rejects malformed history without overwriting its contents", async t => {
     await assert.rejects(loadSeen(path), /Histórico inválido/);
     assert.equal(await readFile(path, "utf8"), raw);
   }
+});
+
+test("recognizes syndicated vacancies but preserves different schedules and places", async t => {
+  const { path } = await temporaryHistory(t);
+  const state = await loadSeen(path);
+  const original = { ...job, company: "Empresa", city: "Osasco",
+    description: "Atendimento a usuários e suporte técnico. ".repeat(4) + "Das 8h às 17h" };
+  markSent(state, original, now);
+  await saveSeen(state, path);
+  const saved = await loadSeen(path);
+  const copy = { ...original, source: "lever" as const, id: "123", url: "https://example.com/jobs/123" };
+  assert.ok(alreadySent(saved, copy));
+  assert.ok(alreadySent(saved, { ...copy, company: null, url: job.url + "?utm_source=news" }));
+  assert.ok(!alreadySent(saved, { ...copy, city: "Barueri" }));
+  assert.ok(!alreadySent(saved, { ...copy, description: original.description.replace("17h", "16h") }));
 });

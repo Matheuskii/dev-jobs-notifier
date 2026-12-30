@@ -2,8 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { MAX_ALERTS_PER_RUN, type loadConfig } from "./config.ts";
 import { matchJob } from "./matcher.ts";
 import { fetchGithubJobs } from "./sources/github.ts";
-import { fetchGupyJobs } from "./sources/gupy.ts";
-import { dayOf, jobKey, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "./storage.ts";
+import { fetchGupyBatch } from "./sources/gupy.ts";
+import { alreadySent, identities, markSent, loadSeen, refreshSeen, saveSeen, uniqueJobs } from "./storage.ts";
 import { formatMessage, sendMessage } from "./telegram.ts";
 import { sources, type Job, type Match, type Source } from "./types.ts";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./sources/companies.ts";
@@ -17,10 +17,10 @@ interface Counts {
   sent: number;
 }
 
-export async function searchJobs(githubToken?: string, now = new Date()) {
+export async function searchJobs(githubToken?: string, now = new Date(), timeoutMs?: number) {
   const feeds: Record<Source, Promise<Batch | Job[]>> = {
     github: fetchGithubJobs(githubToken),
-    gupy: fetchGupyJobs(),
+    gupy: fetchGupyBatch(),
     vagas: fetchPortal("vagas"),
     infojobs: fetchPortal("infojobs"),
     catho: fetchPortal("catho"),
@@ -29,7 +29,15 @@ export async function searchJobs(githubToken?: string, now = new Date()) {
     lever: fetchLever(),
     ashby: fetchAshby()
   };
-  const results = await Promise.allSettled(sources.map(source => feeds[source]));
+  // A busca interativa pode aproveitar as fontes prontas sem esperar por um portal lento.
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    if (timeoutMs) timer = setTimeout(() => reject(new Error("Tempo de busca esgotado.")), timeoutMs);
+  });
+  const results = await Promise.allSettled(sources.map(source =>
+    timeoutMs ? Promise.race([feeds[source], timeout]) : feeds[source]
+  ));
+  clearTimeout(timer);
   const counts = {} as Record<Source, Counts>;
   const listings: Job[] = [];
   let failed = false;
@@ -48,7 +56,20 @@ export async function searchJobs(githubToken?: string, now = new Date()) {
       console.error(`${source}: ${batch.failures} falha(s) na leitura de páginas ou anúncios.`);
     }
     counts[source].fetched = batch.jobs.length;
-    listings.push(...batch.jobs);
+    for (const job of batch.jobs) {
+      if (!job || typeof job.id !== "string" || !job.id || typeof job.title !== "string" ||
+          typeof job.description !== "string" || typeof job.url !== "string" ||
+          typeof job.publishedAt !== "string" || !Array.isArray(job.labels) ||
+          job.labels.some(label => typeof label !== "string") ||
+          (job.company != null && typeof job.company !== "string") ||
+          (job.city != null && typeof job.city !== "string") ||
+          (job.deadline != null && typeof job.deadline !== "string")) {
+        failed = true;
+        console.error("Anúncio inválido em " + source + ".");
+        continue;
+      }
+      listings.push(job);
+    }
   }
 
   const jobs = uniqueJobs(listings);
@@ -57,33 +78,41 @@ export async function searchJobs(githubToken?: string, now = new Date()) {
     const match = matchJob(job, now);
     if (!match) continue;
     matches.push(match);
-    counts[job.source].approved++;
   }
-  matches.sort((a, b) => b.score - a.score);
-  return { jobs, matches, counts, failed };
+  matches.sort((a, b) => b.score - a.score ||
+    Date.parse(b.job.publishedAt) - Date.parse(a.job.publishedAt));
+  const seen = new Set<string>();
+  const distinct = matches.filter(({ job }) => {
+    const keys = identities(job);
+    const repeated = keys.some(key => seen.has(key));
+    for (const key of keys) seen.add(key);
+    if (!repeated) counts[job.source].approved++;
+    return !repeated;
+  });
+  return { jobs, matches: distinct, counts, failed };
 }
 
 export async function runNotifier(config: ReturnType<typeof loadConfig>, now = new Date()) {
   const state = await loadSeen();
   const { jobs, matches, counts, failed } = await searchJobs(config.githubToken, now);
   try {
-    if (!config.dryRun && refreshSeen(state, jobs, now)) await saveSeen(state);
+    if (refreshSeen(state, jobs, now) && !config.dryRun) await saveSeen(state);
 
     const pending = matches
-      .filter(match => !Object.hasOwn(state.jobs, jobKey(match.job)))
+      .filter(match => !alreadySent(state, match.job))
       .slice(0, MAX_ALERTS_PER_RUN);
 
     for (const [index, match] of pending.entries()) {
       const message = formatMessage(match);
       if (config.dryRun) {
-        console.log(message + "\n");
+        console.log(message + "\n" + match.job.url + "\n");
         continue;
       }
 
       if (index > 0) await sleep(1100);
-      await sendMessage(config.botToken, config.chatId, message);
+      await sendMessage(config.botToken, config.chatId, message, { url: match.job.url });
       counts[match.job.source].sent++;
-      state.jobs[jobKey(match.job)] = dayOf(now);
+      markSent(state, match.job, now);
       await saveSeen(state);
     }
   } finally {

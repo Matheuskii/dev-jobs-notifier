@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runBot } from "../src/bot.ts";
+import { runBot, createHandler } from "../src/bot.ts";
 import { escapeHtml, formatMessage, sendMessage } from "../src/telegram.ts";
 import type { Match } from "../src/types.ts";
 
@@ -30,10 +30,14 @@ test("escapes HTML in job fields and preserves the message markup", () => {
     "<b>Java &lt;Jr&gt;</b>",
     "A &amp; B",
     "Híbrido · Osasco",
-    "Pontuação: 75/100",
-    "Habilidades: java",
-    "Currículo sugerido: Backend Java",
-    "https://example.org/vaga?a=1&amp;b=2"
+    "",
+    "<b>Descrição</b>",
+    "Consulte o anúncio original.",
+    "",
+    "<b>Currículo sugerido</b> · Backend Java",
+    "Compatibilidade · 75/100",
+    "Java",
+    "Gupy · publicada em 30/12/2026"
   ].join("\n"));
 });
 
@@ -47,7 +51,7 @@ test("sends HTML and retries when Telegram returns a rate limit", async t => {
     return Response.json({ ok: true });
   });
   await sendMessage("fake-token", "42", "Vaga");
-  const payload = { chat_id: "42", text: "Vaga", parse_mode: "HTML" };
+  const payload = { chat_id: "42", text: "Vaga", parse_mode: "HTML", link_preview_options: { is_disabled: true } };
   assert.deepEqual(requests, [payload, payload]);
 });
 
@@ -115,4 +119,55 @@ test("acknowledges one search and suppresses repeated commands across polling ba
   assert.match(events[4], /www\.catho\.com\.br/);
   assert.match(events[4], /www\.google\.com\/search/);
   assert.deepEqual(targets, ["42", "42", "42", "42"]);
+});
+
+test("formats real sections and salary ranges without inventing benefits", () => {
+  const description = "Responsabilidades e atribuiçõesRegistrar chamados;Instalar drivers." +
+    "Requisitos e qualificaçõesEnsino médio completo.Conhecimento em redes." +
+    "Informações adicionaisSalárioR$ 2.000,00 a R$ 2.200,00\nDas 08:00 às 17:00";
+  const text = formatMessage({ ...match, job: { ...match.job, description } });
+  assert.match(text, /Atividades<\/b>\nRegistrar chamados/);
+  assert.match(text, /Requisitos<\/b>\nEnsino médio completo/);
+  assert.match(text, /R\$ 2\.000,00 a R\$ 2\.200,00/);
+  assert.match(text, /08:00 às 17:00/);
+  assert.doesNotMatch(text, /Benefícios/);
+  assert.ok(formatMessage({ ...match, job: { ...match.job, description: "Texto ".repeat(2000) } }).length < 4096);
+});
+
+test("shares the search cache and rejects repeated or unauthorized callbacks", async t => {
+  const now = Date.parse("2026-12-30T20:00:00Z");
+  let clock = now;
+  t.mock.method(Date, "now", () => { clock += 1500; return clock; });
+  const sent: Array<{ text: string; reply_markup?: { inline_keyboard: { callback_data: string; url: string }[][] } }> = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/sendMessage")) sent.push(JSON.parse(String(options.body)));
+    return Response.json({ ok: true });
+  });
+  let searches = 0;
+  const handle = createHandler({ botToken: "fake", chatId: "42", githubToken: undefined, dryRun: false }, async () => {
+    searches++;
+    return { matches: Array.from({ length: 6 }, (_, i) =>
+      ({ ...match, job: { ...match.job, title: "Java Jr " + i } })), failed: false };
+  });
+  const request = { update_id: 1, message: { chat: { id: 42 }, text: "/vagas", date: now / 1000 } };
+  await Promise.all([handle(request), handle(request)]);
+  assert.equal(sent.length, 6);
+  assert.equal(sent[1].reply_markup?.inline_keyboard[0][0].url, match.job.url);
+  const data = sent[5].reply_markup?.inline_keyboard[1][0].callback_data;
+  assert.ok(data);
+  const callback = { id: "a", data, from: { id: 42 }, message: { chat: { id: 42 } } };
+  await handle({ update_id: 2, callback_query: { ...callback, from: { id: 43 } } });
+  assert.equal(sent.length, 6);
+  await handle({ update_id: 3, callback_query: callback });
+  await handle({ update_id: 4, callback_query: callback });
+  assert.equal(sent.length, 7);
+  assert.match(sent[6].text, /Java Jr 5/);
+  assert.equal(sent[6].reply_markup?.inline_keyboard.length, 1);
+  clock += 30000;
+  await handle({ update_id: 5, message: { ...request.message, date: clock / 1000 } });
+  assert.equal(searches, 1);
+  assert.equal(sent.length, 12);
+  clock += 360000;
+  await handle({ update_id: 6, message: { ...request.message, date: clock / 1000 } });
+  assert.equal(searches, 2);
 });
