@@ -1,3 +1,4 @@
+import { requiresExperience } from "./experience.ts";
 import { MAX_AGE_DAYS } from "./config.ts";
 import { hasSkill, hasTerm, normalize } from "./lib/text.ts";
 import { acceptedCities, profiles } from "./profiles.ts";
@@ -13,7 +14,7 @@ function containsAny(text: string, terms: string[]): boolean {
   return terms.some(term => hasTerm(text, term));
 }
 
-const restriction = "(?:exclusiv[oa]s?|exclusivamente|somente|apenas|restrit[oa]s?|reservad[oa]s?)";
+const restriction = "(?:exclusiv[oa]s?|exclusivamente|afirmativ[oa]s?|somente|apenas|restrit[oa]s?|reservad[oa]s?)";
 const audience = "(?:pessoas?|profissiona(?:l|is)|candidat[oa]s?)";
 const disability = "(?:pcds?|com deficiencia)";
 const exclusive = new RegExp(
@@ -43,6 +44,8 @@ export function matchJob(job: Job, now: Date): Match | null {
   if (!entryTitle && !job.labels.some(label => containsAny(label, entryTerms))) return null;
 
   if ([job.title, ...job.labels, job.description].some(isPcdOnly)) return null;
+
+  if ([job.title, ...job.labels, job.description].some(requiresExperience)) return null;
 
   const local = acceptedCities.some(city => normalize(city) === normalize(job.city ?? ""));
   if (job.workMode === "onsite" || job.workMode === "hybrid") {

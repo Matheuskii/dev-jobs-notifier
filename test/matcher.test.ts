@@ -183,3 +183,40 @@ test("keeps open listings that welcome applicants with disabilities", () => {
   }
   assert.ok(match({ source: "github", labels: ["PcD"] }));
 });
+
+test("rejects mandatory experience even when the role is junior", () => {
+  for (const description of [
+    "Obrigatório ter pelo menos 2 anos de experiência profissional com Java.",
+    "Requisitos: SQL;Experiência com suporte técnico ou atendimento ao cliente;Git.",
+    "Experiência prévia na função.",
+    "Vivência em rotinas administrativas",
+    "6 meses de experiência",
+    "1+ years of experience with Java",
+    "Experiência na função.",
+    "Java Jr com experiência",
+    "SQL desejável, experiência obrigatória em suporte",
+    "Conhecimento em file serverExperiência com ferramentas de&nbsp;antivírus corporativo",
+    "Diferenciais:\nExperiência com Linux\nRequisitos obrigatórios:\nExperiência em suporte",
+    "Experiência desejável em SQL. Experiência obrigatória com Java."
+  ]) assert.equal(match({ description }), null, description);
+  assert.equal(match({ title: "Java Jr - Afirmativa para pessoas com deficiência" }), null);
+});
+
+test("keeps first jobs and optional experience", () => {
+  for (const description of [
+    "Não é preciso ter experiência anterior.",
+    "Não é necessária experiência profissional.",
+    "Sem experiência prévia",
+    "Não há exigência de experiência anterior.",
+    "Experiência prévia não é obrigatória.",
+    "Requisitos desejáveis:\nExperiência em atendimento",
+    "Experiência&nbsp;com Java é desejável.",
+    "Não é necessária <b>experiência</b> com SQL.",
+    "Experiência em atendimento será um diferencial.",
+    "Desejável experiência com SQL.",
+    "Diferenciais:\nExperiência com Java",
+    "Você vai adquirir experiência com atendimento.",
+    "Após o período de experiência, trabalho híbrido.",
+    "Melhorar a experiência do cliente."
+  ]) assert.ok(match({ description }), description);
+});
