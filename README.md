@@ -1,6 +1,21 @@
 # dev-jobs-notifier
 
-O mesmo anúncio pode aparecer em várias buscas por vagas de entrada. Este projeto reúne oportunidades do [backend-br/vagas](https://github.com/backend-br/vagas/issues) e do [portal da Gupy](https://portal.gupy.io/), elimina repetições e envia até dez alertas por execução no Telegram. Cada alerta indica por que a vaga recebeu aquela pontuação e qual currículo usar.
+O bot reúne vagas de entrada de nove fontes e envia até dez alertas por rodada no Telegram. Cada alerta mostra as habilidades encontradas, a pontuação e o currículo sugerido. O histórico evita repetir o mesmo anúncio quando ele aparece em várias buscas de uma fonte.
+
+## Cobertura da busca
+
+| Fonte | O que o bot consulta por rodada |
+| --- | --- |
+| [GitHub](https://github.com/backend-br/vagas/issues) | Até 100 issues abertas de backend-br/vagas |
+| [Gupy](https://portal.gupy.io/) | 16 termos de busca, até duas páginas por termo |
+| [Vagas.com](https://www.vagas.com.br/) | Oito buscas por área e cidade |
+| InfoJobs e Catho | Páginas públicas de empresas no Pandapé, 12 no domínio do InfoJobs e 6 no da Catho |
+| SmartRecruiters | Até 100 anúncios brasileiros por empresa em cinco páginas de carreira |
+| Greenhouse, Lever e Ashby | Respectivamente 6, 4 e 4 páginas de carreira com vagas no Brasil |
+
+Ao todo, o bot consulta 37 páginas de empresas, incluindo as do Pandapé. A seleção está em [portals.ts](src/sources/portals.ts), [smartrecruiters.ts](src/sources/smartrecruiters.ts) e [companies.ts](src/sources/companies.ts). Para limitar o tráfego, o bot abre até quatro anúncios com título compatível por página de resultados do Vagas.com ou do Pandapé. Anúncios sem data de publicação verificável ficam de fora.
+
+O comando `/ajuda` dá acesso aos portais InfoJobs e Catho e a buscas prontas no Google. Esses links abrem no navegador e não aplicam os filtros do bot. A coleta automática cobre somente as páginas selecionadas desses dois portais. O projeto dispensa API de IA e serviços pagos.
 
 ## Primeira execução
 
@@ -27,8 +42,9 @@ Os termos de busca e as habilidades estão em [src/profiles.ts](src/profiles.ts)
 
 ```mermaid
 flowchart TD
-    GH["Issues do GitHub"] --> U["Unificar por fonte e ID"]
-    GP["Vagas da Gupy"] --> U
+    GH["GitHub, Gupy e Vagas.com"] --> U["Unificar por fonte e ID"]
+    PP["InfoJobs e Catho via Pandapé"] --> U
+    CP["Demais páginas de carreira"] --> U
     U --> F["Filtrar e pontuar por perfil"]
     F --> R["Ordenar e selecionar até 10 inéditas"]
     H[("Histórico")] --> R
@@ -39,9 +55,10 @@ flowchart TD
 ```
 
 - **Prazo e nível.** A vaga precisa ter até 30 dias, prazo ainda válido e nível de entrada no título ou nas etiquetas. Um título como “Júnior/Pleno” passa pelo filtro. “Java Sênior” é descartado mesmo que uma etiqueta indique “Júnior”.
+- **Experiência.** O bot procura requisitos no título, nas etiquetas e na descrição. Descarta pedidos como “experiência com suporte técnico” e “seis meses de experiência”. Mantém indicações como “sem experiência”, “desejável” e “será um diferencial”. A ausência de uma exigência no texto não garante que a empresa aceite candidatos sem experiência.
 - **Exclusividade para PcD.** A busca manual e os alertas descartam anúncios com expressões como “exclusiva PcD” ou “somente para pessoas com deficiência” no título, na descrição ou nas etiquetas. Anúncios abertos a todos continuam na busca mesmo quando mencionam inclusão de PcD.
 - **Área.** O termo deve aparecer no título. No GitHub, as etiquetas também contam. O corpo do anúncio pode acrescentar habilidades à pontuação.
-- **Localização.** Para vagas presenciais e híbridas, as cidades aceitas são Osasco, São Paulo, Barueri e Carapicuíba. Se faltar a cidade, essas modalidades são descartadas no GitHub e aceitas na Gupy. Vagas remotas ou de modalidade desconhecida passam pelo filtro geográfico.
+- **Localização.** Para vagas presenciais e híbridas, as cidades aceitas são Osasco, São Paulo, Barueri e Carapicuíba. Se faltar a cidade, essas modalidades são descartadas no GitHub e aceitas nas demais fontes. Vagas remotas ou de modalidade desconhecida passam pelo filtro geográfico.
 
 ### Pontuação
 
@@ -89,7 +106,7 @@ Com o arquivo `.env` configurado, execute `npm run bot` na raiz do projeto. Mant
 
 | Comando | Resposta |
 | --- | --- |
-| `/ajuda` | Mostra os três comandos e suas funções. |
+| `/ajuda` | Mostra os três comandos e os atalhos de busca manual. |
 | `/perfil` | Lista os currículos, os termos de área, as cidades e o limite de idade dos anúncios. |
 | `/vagas` | Faz uma nova busca e mostra até cinco vagas por ordem de pontuação, uma por mensagem. |
 
@@ -114,14 +131,14 @@ O workflow [Notify](.github/workflows/notify.yml) usa o cron `17 */3 * * *`, a c
 ## Decisões técnicas
 
 - O Node 26 executa TypeScript diretamente. O compilador verifica os tipos sem gerar JavaScript. O projeto usa apenas recursos nativos em produção.
-- As consultas rodam com `Promise.allSettled`. Se uma fonte falhar, a outra ainda pode gerar alertas. O código de saída 1 sinaliza a falha. Nas consultas, cada tentativa tem limite de 15 segundos, com até duas novas tentativas para erros de rede, HTTP 429 ou 5xx.
+- As consultas rodam com `Promise.allSettled`. Se uma fonte falhar, as demais ainda podem gerar alertas. O código de saída 1 sinaliza a falha. Nas consultas, cada tentativa tem limite de 15 segundos, com até duas novas tentativas para erros de rede, HTTP 429 ou 5xx.
 - O histórico usa a chave `fonte:id` e a última data de aparição em UTC. Uma vaga nova só entra após confirmação do Telegram. A gravação usa arquivo temporário e renomeação. Um histórico inválido interrompe a execução para preservar os dados. Registros ausentes por 90 dias expiram.
 - Cada processo aguarda pelo menos 1,1 segundo entre respostas consecutivas e respeita o tempo indicado pelo Telegram em caso de limite de requisições.
 
 ## Limitações
 
 - A Gupy usa um endpoint não documentado, sujeito a mudanças. A busca consulta até duas páginas por termo. O GitHub fornece até 100 issues abertas por rodada.
-- Anúncios com IDs diferentes podem representar a mesma vaga. O filtro de exclusividade depende do texto disponível e pode deixar passar uma restrição mencionada só na página de candidatura. Confira o anúncio antes de se candidatar.
+- Anúncios com IDs diferentes podem representar a mesma vaga. Os filtros de experiência e exclusividade dependem do texto disponível e podem errar quando o anúncio é ambíguo ou omite requisitos. Confira o anúncio antes de se candidatar.
 - Cada cópia do repositório usa seu próprio histórico. Rodar envios locais e agendados com históricos diferentes pode repetir alertas.
 - O [agendamento do GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) usa a branch padrão e pode atrasar. Em repositórios públicos, o GitHub desativa os agendamentos após 60 dias sem atividade no repositório.
 
