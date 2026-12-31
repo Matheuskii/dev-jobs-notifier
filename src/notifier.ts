@@ -100,13 +100,25 @@ export async function searchJobs(githubToken?: string, now = new Date(), timeout
   return { jobs, matches: distinct, counts, failed };
 }
 
+// As duas tentativas pertencem à mesma rodada de três horas, iniciada no minuto 17.
+export function notificationRound(now: Date) {
+  const period = 3 * 3600000;
+  const start = new Date(Math.floor((now.getTime() - 17 * 60000) / period) * period);
+  return { id: start.toISOString().slice(0, 13), summary: start.getUTCHours() === 12 };
+}
+
 export async function runNotifier(config: ReturnType<typeof loadConfig>, now = new Date()) {
   const state = await loadSeen();
+  const round = process.env.NOTIFY_SCHEDULED === "true" ? notificationRound(now) : undefined;
+  if (round && state.lastDelivery === round.id) {
+    console.log("Esta rodada já foi entregue.");
+    return 0;
+  }
   const { jobs, matches, counts, failed } = await searchJobs(config.githubToken, now);
   try {
     if (refreshSeen(state, jobs, now) && !config.dryRun) await saveSeen(state);
 
-    const summary = process.env.DAILY_DIGEST === "true";
+    const summary = round?.summary ?? (process.env.DAILY_DIGEST === "true");
     const fresh = matches.filter(match => !alreadySent(state, match.job));
     const { selected: pending } = await selectOpen(fresh, 0, summary ? 3 : MAX_ALERTS_PER_RUN, now);
     if (summary) {
@@ -118,7 +130,9 @@ export async function runNotifier(config: ReturnType<typeof loadConfig>, now = n
           counts[match.job.source].sent++;
           markSent(state, match.job, now);
         }
-        if (pending.length) await saveSeen(state);
+        if (round) state.lastDelivery = round.id;
+        if (round || pending.length) await saveSeen(state);
+        console.log("Resumo confirmado pelo Telegram.");
       }
       return failed ? 1 : 0;
     }
@@ -134,6 +148,7 @@ export async function runNotifier(config: ReturnType<typeof loadConfig>, now = n
       await sendMessage(config.botToken, config.chatId, message, { url: match.job.url, signal: signalFor(match) });
       counts[match.job.source].sent++;
       markSent(state, match.job, now);
+      if (round && index === pending.length - 1) state.lastDelivery = round.id;
       await saveSeen(state);
     }
   } finally {

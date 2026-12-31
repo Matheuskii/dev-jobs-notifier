@@ -54,6 +54,7 @@ test("starts empty and replaces history without leaving temporary files", async 
   const state = await loadSeen(path);
   assert.deepEqual(state, { version: 1, jobs: {} });
   await saveSeen(state, path);
+  state.lastDelivery = "2026-12-30T12";
   for (const source of sources) state.jobs[jobKey({ ...job, source })] = "2026-12-30";
   await saveSeen(state, path);
   assert.deepEqual(await loadSeen(path), state);
@@ -88,4 +89,14 @@ test("recognizes syndicated vacancies but preserves different schedules and plac
   assert.ok(alreadySent(saved, { ...copy, company: null, url: job.url + "?utm_source=news" }));
   assert.ok(!alreadySent(saved, { ...copy, city: "Barueri" }));
   assert.ok(!alreadySent(saved, { ...copy, description: original.description.replace("17h", "16h") }));
+});
+
+test("groups delayed attempts with the same notification and keeps a single morning digest", async () => {
+  const { notificationRound } = await import("../src/notifier.ts");
+  const round = (time: string) => notificationRound(new Date("2026-12-31T" + time + ":00Z"));
+  assert.equal(round("00:10").id, "2026-12-30T21");
+  assert.deepEqual(round("12:17"), { id: "2026-12-31T12", summary: true });
+  assert.deepEqual(round("12:47"), round("12:17"));
+  assert.deepEqual(round("15:16"), round("12:17"));
+  assert.equal(round("15:17").summary, false);
 });

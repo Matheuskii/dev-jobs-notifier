@@ -58,6 +58,8 @@ function isDay(value: unknown): boolean {
 function isState(value: unknown): value is SeenState {
   if (!value || typeof value !== "object") return false;
   if (!("version" in value) || value.version !== 1 || !("jobs" in value)) return false;
+  if ("lastDelivery" in value && (typeof value.lastDelivery !== "string" ||
+      !isDay(value.lastDelivery.slice(0, 10)) || !/^.{10}T(?:00|03|06|09|12|15|18|21)$/.test(value.lastDelivery))) return false;
   const jobs = value.jobs;
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return false;
   return Object.entries(jobs).every(([key, day]) =>

@@ -41,5 +41,6 @@ export interface Match {
 
 export interface SeenState {
   version: 1;
+  lastDelivery?: string;
   jobs: Record<string, string>;
 }
